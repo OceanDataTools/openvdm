@@ -287,6 +287,9 @@ def test_shipped_templates_render(template, builder) -> None:
         assert '## Instruments' in text and '#### HD video\nFolder: `Video/DIVE01/`' in text
     else:
         assert '#### Underway\nFolder: `SCS/RR2601/`\n\nNav and met' in text
+        # The tree comes last, after the lowerings' folders (#716)
+        assert text.index('## Instruments') < text.index('## Other folders') < text.index('`Vehicle/`: Lowerings') \
+            < text.index('## Directory layout')
         assert ('└── Vehicle/        <-- Lowerings\n'
                 '    └── <loweringID>/ <-- one for each lowering\n'
                 '        ├── loweringConfig.json <-- OpenVDM configuration of the lowering (JSON)\n') in text

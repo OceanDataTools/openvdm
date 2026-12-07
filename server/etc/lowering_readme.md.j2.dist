@@ -63,6 +63,15 @@ Folder: `{{ d.destDir or "." }}/`
 
 {% endfor %}
 {% endif %}
+{% if extra_directories | selectattr("description") | list %}
+## Other folders
+{% for d in extra_directories | selectattr("description") | sort(attribute="destDir") %}
+
+#### `{{ d.destDir }}/`: {{ d.longName or d.name }}
+{{ description(d) }}
+{% endfor %}
+
+{% endif %}
 ## Directory layout
 
 {# The tree's entries: OpenVDM's files and the folders. directory_tree()
@@ -77,11 +86,6 @@ Folder: `{{ d.destDir or "." }}/`
 {{ line }}
 {% endfor %}
 ```
-{% for d in extra_directories | selectattr("description") | sort(attribute="destDir") %}
-
-#### `{{ d.destDir }}/`: {{ d.longName or d.name }}
-{{ description(d) }}
-{% endfor %}
 
 ---
 
