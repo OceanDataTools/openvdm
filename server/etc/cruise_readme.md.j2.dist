@@ -19,6 +19,10 @@
 
 {% endif %}
 This directory holds the data collected during {{ terms.cruise_lower }} {{ cruise.cruiseID }}{% if vessel.name %} aboard {{ vessel.name }}{% endif %}, organized by OpenVDM (Open Vessel Data Management).
+{% if vessel.email %}
+
+Questions or comments? Please email {{ vessel.email }}.
+{% endif %}
 
 ## {{ terms.cruise }}
 
@@ -45,42 +49,73 @@ This directory holds the data collected during {{ terms.cruise_lower }} {{ cruis
 - **Vessel operator:** {{ [vessel.operator, vessel.email] | select | join(", ") }}
 {% endif %}
 
-## Directory layout
-Paths are relative to this directory.
-{# A description is Markdown that goes under its folder's heading: a
-   paragraph, a **Files:** list and an optional **Sub-directories:** list
-   (#499). Each line ends in two spaces, a Markdown line break, so a single
-   line break stays one, as on OpenVDM's pages (#460) #}
-
-{% macro entry(d) %}
-#### `{{ d.destDir }}{{ "" if d.file else "/" }}`: {{ d.longName or d.name }}
+{# A description is Markdown that goes under its heading: a paragraph, a
+   **Files:** list and an optional **Sub-directories:** list (#499). Each
+   line ends in two spaces, a Markdown line break, so a single line break
+   stays one, as on OpenVDM's pages (#460) #}
+{% macro description(d) %}
 {% if d.description %}
 
 {{ d.description | replace("\r\n", "\n") | replace("\n", "  \n") }}
-
 {% endif %}
 {% endmacro %}
+{% if collection_systems %}
+## Instruments
+
+The data of each instrument or system is in its own folder.
+
+{% for d in collection_systems | sort(attribute="longName") %}
+#### {{ d.longName or d.name }}
+Folder: `{{ d.destDir or "." }}/`
+{{ description(d) }}
+
+{% endfor %}
+{% endif %}
+## Directory layout
+
+{# The tree's entries: OpenVDM's files, the folders, and the lowerings' folder
+   with the layout of each lowering's folder. directory_tree() arranges them
+   by destDir and tree_lines draws them (#716); note is the text beside each #}
 {% set entries = [
-    {"destDir": files.readme, "longName": "this file", "file": true},
-    {"destDir": files.cruise_config, "longName": "the " ~ terms.cruise_lower ~ "'s OpenVDM configuration (JSON): the " ~ terms.cruise_lower ~ " details above and the directory layout", "file": true},
-    {"destDir": files.md5_summary, "longName": "the MD5 checksum of every file in this directory, to check that a copy of it is complete and unchanged", "file": true},
-    {"destDir": files.md5_summary_md5, "longName": "the MD5 checksum of `" ~ files.md5_summary ~ "` itself", "file": true},
+    {"destDir": files.readme, "note": "this file", "file": true},
+    {"destDir": files.cruise_config, "note": "OpenVDM configuration of the " ~ terms.cruise_lower ~ " (JSON)", "file": true},
+    {"destDir": files.md5_summary, "note": "MD5 checksum of each file", "file": true},
+    {"destDir": files.md5_summary_md5, "note": "MD5 checksum of " ~ files.md5_summary, "file": true},
 ] + collection_systems + extra_directories %}
 {% if files.data_dashboard_manifest %}
-{% set entries = entries + [
-    {"destDir": files.data_dashboard_manifest, "longName": "the list of the files behind OpenVDM's Data Dashboard: the data and quality test results extracted from the raw files", "file": true},
-] %}
+{% set _ = entries.append({"destDir": files.data_dashboard_manifest, "note": "list of the Data Dashboard's files", "file": true}) %}
 {% endif %}
 {% if lowerings %}
-{% set entries = entries + [{
-    "destDir": lowerings.base_dir,
-    "longName": terms.lowerings,
-    "description": "A directory for each " ~ terms.lowering_lower ~ (" (vehicle dive or deployment)" if terms.lowering_lower == "lowering" else "") ~ ", named by its " ~ terms.lowering_lower ~ " ID: `" ~ lowerings.base_dir ~ "/<loweringID>/`."
-}] %}
+{% set lowering_dir = lowerings.base_dir ~ "/<loweringID>" %}
+{% set _ = entries.append({"destDir": lowerings.base_dir, "note": terms.lowerings}) %}
+{% set _ = entries.append({"destDir": lowering_dir, "note": "one for each " ~ terms.lowering_lower}) %}
+{% set _ = entries.append({"destDir": lowering_dir ~ "/" ~ lowerings.config, "note": "OpenVDM configuration of the " ~ terms.lowering_lower ~ " (JSON)", "file": true}) %}
+{% for d in lowerings.collection_systems + lowerings.extra_directories %}
+{% set _ = entries.append({"destDir": lowering_dir ~ "/" ~ d.destDir, "note": d.longName or d.name}) %}
+{% endfor %}
 {% endif %}
-{% for d in entries | sort(attribute="destDir") %}
-{{ entry(d) }}
-{%- endfor %}
+```text
+{% for line in directory_tree(entries) | tree_lines(cruise.cruiseID) %}
+{{ line }}
+{% endfor %}
+```
+{# The other folders' descriptions, and what the lowerings' folder holds #}
+{% for d in extra_directories | selectattr("description") | sort(attribute="destDir") %}
+
+#### `{{ d.destDir }}/`: {{ d.longName or d.name }}
+{{ description(d) }}
+{% endfor %}
+{% if lowerings %}
+
+#### `{{ lowerings.base_dir }}/`: {{ terms.lowerings }}
+
+A directory for each {{ terms.lowering_lower }}{{ " (vehicle dive or deployment)" if terms.lowering_lower == "lowering" else "" }}, named by its {{ terms.lowering_lower }} ID, with its own README.
+{% for d in (lowerings.collection_systems + lowerings.extra_directories) | selectattr("description") | sort(attribute="destDir") %}
+
+#### `{{ lowerings.base_dir }}/<loweringID>/{{ d.destDir }}/`: {{ d.longName or d.name }}
+{{ description(d) }}
+{% endfor %}
+{% endif %}
 
 ---
 

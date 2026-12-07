@@ -15,7 +15,9 @@ variables a template can use are described in
 :func:`build_cruise_readme_context` and :func:`build_lowering_readme_context`. OpenVDM starts the file
 with a line saying it's generated (:data:`GENERATED_MARKER`) and won't
 overwrite a file without that line, so a README that a collection system or a
-person put at the top of the cruise directory is kept.
+person put at the top of the cruise directory is kept. The default templates
+draw the directory as a tree, with :func:`directory_tree` and
+:func:`tree_lines` (#716).
 """
 
 import json
@@ -383,12 +385,101 @@ def build_lowering_readme_context(lowering_config: dict, cruise_config: dict,  #
         'generated_on': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
     }
 
+def directory_tree(entries: list) -> list:
+    """Arrange folders and files as a tree, for drawing with :func:`tree_lines` (#716).
+
+    Each entry is placed by its ``destDir``, one level per part of the
+    path; a parent folder that isn't an entry itself is added without a
+    note. Templates call it as ``directory_tree(entries)``.
+
+    Args:
+        entries: Dicts with ``destDir`` (a path relative to the tree's
+            root, e.g. ``CTD/data``), and optionally ``note`` (the text
+            beside it; ``longName``, then ``name``, without one) and ``file``
+            (true for a file, drawn without a trailing ``/``). Entries with
+            an empty ``destDir`` (the root itself) are left out, and the
+            notes of entries with the same path are joined with ``; ``.
+
+    Returns:
+        list[dict]: The top-level nodes, sorted by name (case ignored). Each
+        node has ``name`` (the last part of its path), ``path``, ``note``
+        (``''`` without one), ``file`` and ``children`` (nodes, sorted).
+    """
+    root = {'children': {}}
+    for entry in entries or []:
+        parts = [part for part in str(entry.get('destDir') or '').split('/') if part]
+        node = root
+        for depth, part in enumerate(parts):
+            node = node['children'].setdefault(part, {
+                'name': part, 'path': '/'.join(parts[:depth + 1]), 'note': '', 'file': False,
+                'children': {}})
+        if node is root:
+            continue
+        note = ' '.join(str(entry.get('note') or entry.get('longName') or entry.get('name') or '').split())
+        if note and note not in node['note'].split('; '):
+            node['note'] = f"{node['note']}; {note}" if node['note'] else note
+        node['file'] = bool(entry.get('file')) and not node['children']
+
+    def _sorted(children: dict) -> list:
+        nodes = sorted(children.values(), key=lambda node: node['name'].lower())
+        for node in nodes:
+            node['children'] = _sorted(node['children'])
+            if node['children']:
+                node['file'] = False
+        return nodes
+
+    return _sorted(root['children'])
+
+
+def tree_lines(nodes: list, root: Optional[str] = None) -> list:
+    """Draw a tree from :func:`directory_tree` as text lines (#716).
+
+    Folders end in ``/``. A node's note follows ``<--``, lined up with the
+    notes of the nodes beside it, e.g.::
+
+        RR2601/
+        ├── CTD/
+        │   ├── data/ <-- CTD data
+        │   └── docs/ <-- CTD documentation
+        └── README.md <-- this file
+
+    Templates use it as a filter: ``directory_tree(entries) | tree_lines(cruise.cruiseID)``.
+
+    Args:
+        nodes: The top-level nodes.
+        root: The name of the folder the tree is in, drawn on the first
+            line; none without it.
+
+    Returns:
+        list[str]: The lines, without line endings.
+    """
+    lines = [f"{root.rstrip('/')}/"] if root else []
+
+    def _label(node: dict) -> str:
+        return node['name'] if node['file'] else f"{node['name']}/"
+
+    def _draw(children: list, prefix: str) -> None:
+        width = max((len(_label(node)) for node in children if node['note']), default=0)
+        for index, node in enumerate(children):
+            last = index == len(children) - 1
+            line = f"{prefix}{'└── ' if last else '├── '}{_label(node)}"
+            if node['note']:
+                line = f"{line.ljust(len(prefix) + 4 + width)} <-- {node['note']}"
+            lines.append(line)
+            _draw(node['children'], prefix + ('    ' if last else '│   '))
+
+    _draw(nodes or [], '')
+    return lines
+
+
 def render_readme(template_path: str, context: dict) -> str:
     """Render a README template, with the generated-file line at the top.
 
     The line is an HTML comment in a Markdown or HTML file (so it isn't
     shown when the file is rendered), plain text otherwise. Runs of blank
     lines, which a template's conditional blocks easily leave, become one.
+    Besides the context, a template can use :func:`directory_tree` and the
+    ``tree_lines`` filter (:func:`tree_lines`) to draw its directory as a tree.
 
     Args:
         template_path: The Jinja2 template.
@@ -405,7 +496,9 @@ def render_readme(template_path: str, context: dict) -> str:
         loader=jinja2.FileSystemLoader(os.path.dirname(template_path)),
         trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
         autoescape=False)
-    body = env.get_template(os.path.basename(template_path)).render(**context)
+    env.globals['directory_tree'] = directory_tree
+    env.filters['tree_lines'] = tree_lines
+    body =env.get_template(os.path.basename(template_path)).render(**context)
     body = re.sub(r'\n[ \t]*\n(?:[ \t]*\n)+', '\n\n', body).strip('\n') + '\n'
 
     readme_fn = context.get('files', {}).get('readme', '')

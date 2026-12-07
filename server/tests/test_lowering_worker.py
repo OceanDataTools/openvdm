@@ -407,7 +407,7 @@ def test_build_lowering_readme_terms(worker, api, lowering_dir) -> None:
     assert worker.build_lowering_readme() == {'verdict': True}
     text = (lowering_dir / 'README.md').read_text()
     assert '# ROV Dive DIVE01 (voyage TEST001)' in text and 'during ROV dive DIVE01' in text
-    assert "the ROV dive's OpenVDM configuration" in text
+    assert 'OpenVDM configuration of the ROV dive (JSON)' in text
 
 
 def test_build_lowering_readme_turned_off(worker, api, lowering_dir) -> None:
