@@ -1380,6 +1380,7 @@ EOF
     <Directory "$DATA_ROOT/${CRUISEDATA_DIRNAME}">
       AllowOverride None
       Options +Indexes -FollowSymLinks +MultiViews
+      AddCharset UTF-8 .md
       Order allow,deny
       Allow from all
       Require all granted
@@ -1393,6 +1394,7 @@ EOF
     <Directory "$DATA_ROOT/PublicData">
       AllowOverride None
       Options +Indexes -FollowSymLinks +MultiViews
+      AddCharset UTF-8 .md
       Order allow,deny
       Allow from all
       Require all granted
@@ -1407,6 +1409,7 @@ EOF
     <Directory "$DATA_ROOT/VisitorInformation">
       AllowOverride None
       Options +Indexes -FollowSymLinks +MultiViews
+      AddCharset UTF-8 .md
       Order allow,deny
       Allow from all
       Require all granted

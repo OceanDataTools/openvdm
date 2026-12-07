@@ -71,6 +71,26 @@ Folder: `{{ d.destDir or "." }}/`
 
 {% endfor %}
 {% endif %}
+{% if extra_directories | selectattr("description") | list or lowerings %}
+## Other folders
+{% for d in extra_directories | selectattr("description") | sort(attribute="destDir") %}
+
+#### `{{ d.destDir }}/`: {{ d.longName or d.name }}
+{{ description(d) }}
+{% endfor %}
+{% if lowerings %}
+
+#### `{{ lowerings.base_dir }}/`: {{ terms.lowerings }}
+
+A directory for each {{ terms.lowering_lower }}{{ " (vehicle dive or deployment)" if terms.lowering_lower == "lowering" else "" }}, named by its {{ terms.lowering_lower }} ID, with its own README.
+{% for d in (lowerings.collection_systems + lowerings.extra_directories) | selectattr("description") | sort(attribute="destDir") %}
+
+#### `{{ lowerings.base_dir }}/<loweringID>/{{ d.destDir }}/`: {{ d.longName or d.name }}
+{{ description(d) }}
+{% endfor %}
+{% endif %}
+
+{% endif %}
 ## Directory layout
 
 {# The tree's entries: OpenVDM's files, the folders, and the lowerings' folder
@@ -99,23 +119,6 @@ Folder: `{{ d.destDir or "." }}/`
 {{ line }}
 {% endfor %}
 ```
-{# The other folders' descriptions, and what the lowerings' folder holds #}
-{% for d in extra_directories | selectattr("description") | sort(attribute="destDir") %}
-
-#### `{{ d.destDir }}/`: {{ d.longName or d.name }}
-{{ description(d) }}
-{% endfor %}
-{% if lowerings %}
-
-#### `{{ lowerings.base_dir }}/`: {{ terms.lowerings }}
-
-A directory for each {{ terms.lowering_lower }}{{ " (vehicle dive or deployment)" if terms.lowering_lower == "lowering" else "" }}, named by its {{ terms.lowering_lower }} ID, with its own README.
-{% for d in (lowerings.collection_systems + lowerings.extra_directories) | selectattr("description") | sort(attribute="destDir") %}
-
-#### `{{ lowerings.base_dir }}/<loweringID>/{{ d.destDir }}/`: {{ d.longName or d.name }}
-{{ description(d) }}
-{% endfor %}
-{% endif %}
 
 ---
 
