@@ -15,6 +15,10 @@
 
 
 This directory holds the data collected during {{ terms.lowering_lower }} {{ lowering.loweringID }}{% if vehicle.name %} by {{ vehicle.name }}{% endif %}{% if cruise.cruiseID %} of {{ terms.cruise_lower }} {{ cruise.cruiseID }}{% if cruise.cruiseName %} ({{ cruise.cruiseName }}){% endif %}{% endif %}{% if vessel.name %} aboard {{ vessel.name }}{% endif %}, organized by OpenVDM (Open Vessel Data Management).
+{% if vehicle.email or vessel.email %}
+
+Questions or comments? Please email {{ vehicle.email or vessel.email }}.
+{% endif %}
 
 ## {{ terms.lowering }}
 
@@ -37,28 +41,47 @@ This directory holds the data collected during {{ terms.lowering_lower }} {{ low
 - **Vessel operator:** {{ [vessel.operator, vessel.email] | select | join(", ") }}
 {% endif %}
 
-## Directory layout
-Paths are relative to this directory.
-{# A description is Markdown that goes under its folder's heading: a
-   paragraph, a **Files:** list and an optional **Sub-directories:** list
-   (#499). Each line ends in two spaces, a Markdown line break, so a single
-   line break stays one, as on OpenVDM's pages (#460) #}
-
-{% macro entry(d) %}
-#### `{{ d.destDir }}{{ "" if d.file else "/" }}`: {{ d.longName or d.name }}
+{# A description is Markdown that goes under its heading: a paragraph, a
+   **Files:** list and an optional **Sub-directories:** list (#499). Each
+   line ends in two spaces, a Markdown line break, so a single line break
+   stays one, as on OpenVDM's pages (#460) #}
+{% macro description(d) %}
 {% if d.description %}
 
 {{ d.description | replace("\r\n", "\n") | replace("\n", "  \n") }}
-
 {% endif %}
 {% endmacro %}
+{% if collection_systems %}
+## Instruments
+
+The data of each instrument or system is in its own folder.
+
+{% for d in collection_systems | sort(attribute="longName") %}
+#### {{ d.longName or d.name }}
+Folder: `{{ d.destDir or "." }}/`
+{{ description(d) }}
+
+{% endfor %}
+{% endif %}
+## Directory layout
+
+{# The tree's entries: OpenVDM's files and the folders. directory_tree()
+   arranges them by destDir and tree_lines draws them (#716); note is the
+   text beside each #}
 {% set entries = [
-    {"destDir": files.readme, "longName": "this file", "file": true},
-    {"destDir": files.lowering_config, "longName": "the " ~ terms.lowering_lower ~ "'s OpenVDM configuration (JSON): the " ~ terms.lowering_lower ~ " details above and the directory layout", "file": true},
+    {"destDir": files.readme, "note": "this file", "file": true},
+    {"destDir": files.lowering_config, "note": "OpenVDM configuration of the " ~ terms.lowering_lower ~ " (JSON)", "file": true},
 ] + collection_systems + extra_directories %}
-{% for d in entries | sort(attribute="destDir") %}
-{{ entry(d) }}
-{%- endfor %}
+```text
+{% for line in directory_tree(entries) | tree_lines(lowering.loweringID) %}
+{{ line }}
+{% endfor %}
+```
+{% for d in extra_directories | selectattr("description") | sort(attribute="destDir") %}
+
+#### `{{ d.destDir }}/`: {{ d.longName or d.name }}
+{{ description(d) }}
+{% endfor %}
 
 ---
 
