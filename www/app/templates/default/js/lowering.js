@@ -482,7 +482,7 @@ $(function () {
                         adapters: { date: { zone: 0 } },
                         time: {
                             displayFormats: {
-                                millisecond: 'HH:MM:ss.SSS',
+                                millisecond: 'HH:mm:ss.SSS',
                                 second: 'HH:mm:ss',
                                 minute: 'HH:mm',
                                 hour: 'HH:mm',

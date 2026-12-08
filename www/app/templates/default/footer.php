@@ -75,12 +75,11 @@ if (isset($data['javascript'])){
             array_push($jsFileArray, DIR . 'node_modules/leaflet-timedimension/dist/leaflet.timedimension.min.js');
         } else if ($jsFile === 'charts') {
             array_push($jsFileArray, Url::templatePath() . "js/chartColors.js");
-            array_push($jsFileArray, DIR . 'node_modules/chart.js/dist/chart.min.js');
+            array_push($jsFileArray, DIR . 'node_modules/chart.js/dist/chart.umd.min.js');
             array_push($jsFileArray, DIR . 'node_modules/luxon/build/global/luxon.min.js');
             array_push($jsFileArray, DIR . 'node_modules/chartjs-adapter-luxon/dist/chartjs-adapter-luxon.umd.min.js');
             array_push($jsFileArray, Url::templatePath() . 'js/dashboardCharts.js');
         } else if ($jsFile === 'charts-zoom') {
-            array_push($jsFileArray, DIR . 'node_modules/hammerjs/hammer.min.js');
             array_push($jsFileArray, DIR . 'node_modules/chartjs-plugin-zoom/dist/chartjs-plugin-zoom.min.js');
         } else if ($jsFile === 'datetimepicker') {
             array_push($jsFileArray, DIR . 'node_modules/moment/moment.js');
