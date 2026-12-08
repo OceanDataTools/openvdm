@@ -35,7 +35,7 @@
     "moment-timezone": "^0.5.35"
   },
   "devDependencies": {
-    "jsdom": "^26.1.0"
+    "jsdom": "^31.0.1"
   },
   "scripts": {
     "test": "node --test 'tests/js/*.test.mjs'"
