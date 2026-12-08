@@ -1,8 +1,9 @@
 /**
  * Tests for the chart scripts footer.php loads (#720): each file exists in
- * node_modules or the template, they load together in a page in that order,
- * Chart.js has its time adapter and the zoom plugin registered, and the
- * time axis's label formats give what the charts mean.
+ * node_modules or the template (as its .dist for a site's own copy), they
+ * load together in a page in that order, Chart.js has its time adapter and
+ * the zoom plugin registered, and the time axis's label formats give what
+ * the charts mean.
  */
 
 import assert from 'node:assert/strict';
@@ -26,7 +27,18 @@ function footerScripts(name) {
         ([, base, path]) => (base === 'DIR' ? path : `app/templates/default/${path}`));
 }
 
-const SCRIPTS = [...footerScripts('charts'), ...footerScripts('charts-zoom')];
+/**
+ * The file to test for a path footer.php loads: its .dist for a file a site
+ * makes from one (chartColors.js, copied by post_composer.sh and not in git).
+ *
+ * @param {string} path a path in www/
+ * @returns {string} the path, or its .dist
+ */
+function shipped(path) {
+    return existsSync(`${WWW}${path}.dist`) ? `${path}.dist` : path;
+}
+
+const SCRIPTS = [...footerScripts('charts'), ...footerScripts('charts-zoom')].map(shipped);
 
 /** A page with the chart scripts loaded, as the dashboard and lowering pages load them. */
 function chartPage() {
