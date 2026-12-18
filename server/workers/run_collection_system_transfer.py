@@ -43,7 +43,7 @@ from server.lib.transfer_utils import TransferCommandError, redact_payload
 from server.lib.transfer_lock import CST, acquire_transfer_lock, release_transfer_lock
 from server.lib.transfer_jobs import IN_PROGRESS_REASON
 from server.lib.file_utils import write_list_file, is_ascii, is_default_ignore, is_default_ignore_dir, transfer_exclude_patterns, delete_from_dest, output_json_data_to_file, set_owner_group_permissions, temporary_directory, start_orphan_cleanup
-from server.lib.connection_utils import FTP_REMOTE, build_rsync_command, build_rsync_options, check_darwin, detect_smb_version, ftp_mount_base, get_transfer_type, has_wildcard, list_ftp_source, mount_path, mount_smb_share, prepare_ftp_config, prepare_ftp_mount, rsync_listing_dirs, sshpass_command, test_cst_source
+from server.lib.connection_utils import FTP_REMOTE, build_rsync_command, build_rsync_options, check_darwin, detect_smb_version, ftp_mount_base, get_transfer_type, has_wildcard, list_ftp_source, mount_path, mount_smb_share, prepare_ftp_config, prepare_ftp_mount, rsync_listing_dirs, smb_server_failure, sshpass_command, test_cst_source
 from server.lib.openvdm import OpenVDM
 
 # Gearman task names this worker registers.
@@ -988,6 +988,10 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
                 mntpoint = os.path.join(tmpdir, 'mntpoint')
                 os.mkdir(mntpoint, 0o755)
                 smb_version, smb_detail = detect_smb_version(cst_cfg)
+                # Without a version the mount fails with "Unknown vers= option
+                # specified: None", hiding why the server didn't answer (#727)
+                if not smb_version:
+                    return {'verdict': False, 'reason': smb_server_failure(cst_cfg, smb_detail)}
                 success, mount_detail = mount_smb_share(cst_cfg, mntpoint, smb_version)
                 if not success:
                     reason = 'Failed to mount SMB share'

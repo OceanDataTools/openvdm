@@ -319,10 +319,18 @@ def test_smb_destination(worker, fake_run, copy, monkeypatch) -> None:
 
 def test_smb_mount_fails(worker, monkeypatch) -> None:
     """A share that won't mount fails with mount's error."""
-    monkeypatch.setattr(cdt_run, 'detect_smb_version', lambda cfg: (None, 'NT_STATUS_HOST_UNREACHABLE'))
+    monkeypatch.setattr(cdt_run, 'detect_smb_version', lambda cfg: ('2.1', ''))
     monkeypatch.setattr(cdt_run, 'mount_smb_share', lambda *args: (False, 'mount error(112)'))
     assert worker(transferType=3).transfer_to_destination(None) == {
         'verdict': False, 'reason': 'Failed to mount SMB share — mount error(112)'}
+
+
+def test_smb_server_not_answering(worker, monkeypatch) -> None:
+    """No SMB version: fail with the server's error instead of mounting with vers=None (#727)."""
+    monkeypatch.setattr(cdt_run, 'detect_smb_version', lambda cfg: (None, 'NT_STATUS_IO_TIMEOUT'))
+    monkeypatch.setattr(cdt_run, 'mount_smb_share', lambda *args: pytest.fail('mounted'))
+    assert worker(transferType=3).transfer_to_destination(None) == {
+        'verdict': False, 'reason': 'Could not connect to SMB server: //nas/share as survey — NT_STATUS_IO_TIMEOUT'}
 
 
 def test_rsync_destination(worker, fake_run, copy) -> None:

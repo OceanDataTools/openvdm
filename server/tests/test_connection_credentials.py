@@ -84,11 +84,54 @@ def test_detect_smb_version_failure(fake_run, returncode, stderr) -> None:
     assert cu.detect_smb_version(SMB_CFG) == (None, stderr)
 
 
-def test_detect_smb_version_timeout(fake_run) -> None:
-    """An unreachable server times out instead of hanging."""
+def test_detect_smb_version_timeout(fake_run, monkeypatch) -> None:
+    """An unreachable server times out instead of hanging, and is tried once more (#727)."""
+    monkeypatch.setattr(cu, 'SMB_RETRY_DELAY', 0)
     fake_run.on('smbclient', raises=subprocess.TimeoutExpired('smbclient', 10))
     version, detail = cu.detect_smb_version(SMB_CFG)
     assert version is None and 'timed out' in detail
+    assert len(fake_run.calls) == 2
+
+
+@pytest.mark.parametrize('first', [
+    {'raises': subprocess.TimeoutExpired('smbclient', 10)},
+    {'returncode': 1, 'stderr': 'do_connect: Connection to nas failed (Error NT_STATUS_IO_TIMEOUT)\n'},
+    {'returncode': 1, 'stderr': 'Connection to nas failed (Error NT_STATUS_HOST_UNREACHABLE)\n'},
+])
+def test_detect_smb_version_tries_again_when_the_server_does_not_answer(fake_run, monkeypatch, first) -> None:
+    """A server that didn't answer is asked again after a pause, so a short drop passes (#727)."""
+    pauses = []
+    monkeypatch.setattr(cu.time, 'sleep', pauses.append)
+    # The first listing fails, and scripts the second to succeed
+    fake_run.on('smbclient', **first,
+                effect=lambda cmd, kwargs: fake_run.on('smbclient', stdout='Disk|share|\n'))
+    assert cu.detect_smb_version(SMB_CFG) == ('2.1', '')
+    assert len(fake_run.calls) == 2 and pauses == [cu.SMB_RETRY_DELAY]
+
+
+@pytest.mark.parametrize('stderr', ['session setup failed: NT_STATUS_LOGON_FAILURE',
+                                    'tree connect failed: NT_STATUS_ACCESS_DENIED'])
+def test_detect_smb_version_does_not_retry_a_refused_login(fake_run, monkeypatch, stderr) -> None:
+    """A refused login isn't tried again, which could lock the account (#727)."""
+    monkeypatch.setattr(cu.time, 'sleep', lambda s: pytest.fail('paused'))
+    fake_run.on('smbclient', returncode=1, stderr=stderr + '\n')
+    assert cu.detect_smb_version(SMB_CFG) == (None, stderr)
+    assert len(fake_run.calls) == 1
+
+
+def test_detect_smb_version_without_smbclient(fake_run, monkeypatch) -> None:
+    """A missing smbclient isn't tried again."""
+    monkeypatch.setattr(cu.time, 'sleep', lambda s: pytest.fail('paused'))
+    fake_run.on('smbclient', raises=FileNotFoundError('smbclient'))
+    assert cu.detect_smb_version(SMB_CFG)[0] is None
+    assert len(fake_run.calls) == 1
+
+
+def test_smb_server_failure() -> None:
+    """The reason names the server and user, and adds the error when there is one (#727)."""
+    assert cu.smb_server_failure(SMB_CFG, '') == 'Could not connect to SMB server: //nas/share as survey'
+    assert cu.smb_server_failure(SMB_CFG, 'NT_STATUS_IO_TIMEOUT') == (
+        'Could not connect to SMB server: //nas/share as survey — NT_STATUS_IO_TIMEOUT')
 
 
 @pytest.mark.parametrize('remove, mode', [('1', 'rw'), ('0', 'ro')])

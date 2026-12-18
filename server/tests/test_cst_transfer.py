@@ -226,6 +226,17 @@ def test_smb_mount_fails(worker, monkeypatch) -> None:
         'verdict': False, 'reason': 'Failed to mount SMB share — mount error(13)'}
 
 
+def test_smb_server_not_answering(worker, monkeypatch) -> None:
+    """No SMB version: fail with the server's error instead of mounting with vers=None (#727)."""
+    monkeypatch.setattr(cst_run, 'detect_smb_version', lambda cfg: (None, 'NT_STATUS_IO_TIMEOUT'))
+    monkeypatch.setattr(cst_run, 'mount_smb_share', lambda *args: pytest.fail('mounted'))
+    w = worker(transferType=3)
+    assert w.transfer_from_source(None) == {
+        'verdict': False,
+        'reason': f"Could not connect to SMB server: {w.collection_system_transfer['smbServer']} as "
+                  f"{w.collection_system_transfer['smbUser']} — NT_STATUS_IO_TIMEOUT"}
+
+
 def test_ftp_transfer(worker, fake_copy, monkeypatch) -> None:
     """The source directory is mounted (#209) and listed with rclone (#208)."""
     def mount(cfg, tmpdir, config, mount_base):
