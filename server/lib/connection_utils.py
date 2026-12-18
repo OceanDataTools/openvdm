@@ -248,7 +248,17 @@ def _secret_file(content, prefix):
         os.remove(path)
 
 
-def detect_smb_version(cfg):
+# smbclient errors that mean the server didn't answer, not that it refused the
+# login: version detection tries again after one of these (#727)
+SMB_TRANSIENT_ERRORS = re.compile(
+    r'NT_STATUS_(IO_TIMEOUT|HOST_UNREACHABLE|NETWORK_UNREACHABLE|CONNECTION_REFUSED'
+    r'|CONNECTION_RESET|CONNECTION_DISCONNECTED|CONNECTION_ABORTED)')
+
+# Seconds between version detection's attempts (#727)
+SMB_RETRY_DELAY = 5
+
+
+def detect_smb_version(cfg, attempts=2):
     """Detect which SMB protocol version to mount a transfer's server with.
 
     Lists the server's shares with ``smbclient`` (as guest if ``smbUser`` is
@@ -256,16 +266,40 @@ def detect_smb_version(cfg):
     all others get ``'2.1'``. The login is passed in a credentials file
     (:func:`smb_credentials_file`), not on the command line.
 
+    When the server doesn't answer (a timeout, or an ``NT_STATUS`` error in
+    :data:`SMB_TRANSIENT_ERRORS`), the listing is tried again after
+    :data:`SMB_RETRY_DELAY` seconds, up to *attempts* times in all, so a short
+    network drop doesn't fail the transfer. A refused login isn't tried again,
+    which could lock the account (#727).
+
     Args:
         cfg: Transfer configuration with ``smbServer``, ``smbDomain``,
             ``smbUser`` and ``smbPass``.
+        attempts: How many times to list the server's shares before giving up.
 
     Returns:
         tuple[str | None, str]: ``(version, "")`` on success, or ``(None,
         detail)`` with the error output if the server can't be reached or
         authentication fails.
     """
+    attempt = 1
+    while True:
+        version, detail, transient = _detect_smb_version_once(cfg)
+        if version or not transient or attempt >= attempts:
+            return version, detail
+        logging.warning("SMB server %s didn't answer (%s); trying again in %s s",
+                        cfg['smbServer'], detail, SMB_RETRY_DELAY)
+        time.sleep(SMB_RETRY_DELAY)
+        attempt += 1
 
+
+def _detect_smb_version_once(cfg):
+    """List a server's shares once for :func:`detect_smb_version`.
+
+    Returns:
+        tuple[str | None, str, bool]: The version (``None`` on failure), the
+        error output, and whether the failure means the server didn't answer.
+    """
     cmd = ['smbclient', '-L', cfg['smbServer'], '-W', cfg['smbDomain'], '-m', 'SMB2', '-g']
 
     try:
@@ -278,17 +312,39 @@ def detect_smb_version(cfg):
         if proc.returncode != 0 or "NT_STATUS" in proc.stderr or "failed" in proc.stderr.lower():
             detail = proc.stderr.strip()
             logging.error("Failed to connect to SMB server: %s", detail)
-            return None, detail
+            return None, detail, bool(SMB_TRANSIENT_ERRORS.search(detail))
 
         for line in proc.stdout.splitlines():
             if line.startswith('OS=[Windows 5.1]'):
-                return '1.0', ""
-        return '2.1', ""
+                return '1.0', "", False
+        return '2.1', "", False
 
+    except subprocess.TimeoutExpired as exc:
+        detail = str(exc)
+        logging.error("SMB version detection failed: %s", detail)
+        return None, detail, True
     except (subprocess.SubprocessError, OSError) as exc:
         detail = str(exc)
         logging.error("SMB version detection failed: %s", detail)
-        return None, detail
+        return None, detail, False
+
+
+def smb_server_failure(cfg, detail):
+    """Return the reason for an SMB server that version detection couldn't reach.
+
+    The same reason in Test Setup, the test at the start of each run and the
+    transfer itself (#727).
+
+    Args:
+        cfg: Transfer configuration with ``smbServer`` and ``smbUser``.
+        detail: The error from :func:`detect_smb_version`, or ``""``.
+
+    Returns:
+        str: "Could not connect to SMB server: <server> as <user>", followed by
+        the error if there is one.
+    """
+    reason = f"Could not connect to SMB server: {cfg['smbServer']} as {cfg['smbUser']}"
+    return f"{reason} — {detail}" if detail else reason
 
 
 def _run_smbclient(cmd):
@@ -1742,9 +1798,7 @@ def test_smb_destination(cdt_cfg, mntpoint, smb_version, smb_detail=""):
     results = []
 
     if not smb_version:
-        reason = f"Could not connect to SMB server: {cdt_cfg['smbServer']} as {cdt_cfg['smbUser']}"
-        if smb_detail:
-            reason += f" — {smb_detail}"
+        reason = smb_server_failure(cdt_cfg, smb_detail)
         logging.error(reason)
         results.extend([
             {"partName": "SMB server", "result": "Fail", "reason": reason},
@@ -1974,9 +2028,7 @@ def test_cst_source(cst_cfg, source_dir):
             smb_version, smb_detail = detect_smb_version(cst_cfg)
 
             if not smb_version:
-                reason = f"Could not connect to SMB server: {cst_cfg['smbServer']} as {cst_cfg['smbUser']}"
-                if smb_detail:
-                    reason += f" — {smb_detail}"
+                reason = smb_server_failure(cst_cfg, smb_detail)
                 results.extend([
                     {"partName": "SMB server", "result": "Fail", "reason": reason},
                     {"partName": "SMB share", "result": "Fail", "reason": reason},

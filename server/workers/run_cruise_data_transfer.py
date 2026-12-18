@@ -36,7 +36,7 @@ from server.lib.terms import fetch_terms
 from server.lib.transfer_utils import TransferCommandError, error_detail, redact_payload
 from server.lib.transfer_lock import CDT, acquire_transfer_lock, release_transfer_lock
 from server.lib.transfer_jobs import IN_PROGRESS_REASON
-from server.lib.connection_utils import FTP_REMOTE, build_rclone_command, build_rclone_config_for_ssh, build_rclone_options, build_rsync_command, build_rsync_options, check_darwin, detect_smb_version, get_transfer_type, mount_smb_share, prepare_ftp_config, rclone_concurrency, rclone_destination, rsync_dest_path, test_cdt_destination, test_cdt_rclone_destination
+from server.lib.connection_utils import FTP_REMOTE, build_rclone_command, build_rclone_config_for_ssh, build_rclone_options, build_rsync_command, build_rsync_options, check_darwin, detect_smb_version, get_transfer_type, mount_smb_share, prepare_ftp_config, rclone_concurrency, rclone_destination, rsync_dest_path, smb_server_failure, test_cdt_destination, test_cdt_rclone_destination
 from server.lib.openvdm import OpenVDM
 
 
@@ -302,6 +302,10 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):
                 mntpoint = os.path.join(tmpdir, 'mntpoint')
                 os.mkdir(mntpoint, 0o755)
                 smb_version, smb_detail = detect_smb_version(cdt_cfg)
+                # Without a version the mount fails with "Unknown vers= option
+                # specified: None", hiding why the server didn't answer (#727)
+                if not smb_version:
+                    return {'verdict': False, 'reason': smb_server_failure(cdt_cfg, smb_detail)}
                 success, mount_detail = mount_smb_share(cdt_cfg, mntpoint, smb_version)
                 if not success:
                     reason = 'Failed to mount SMB share'
