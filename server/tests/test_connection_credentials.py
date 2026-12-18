@@ -145,6 +145,44 @@ def test_rsync_connection_without_rsync(fake_run) -> None:
     assert not any(arg.startswith('--password-file') for arg in fake_run.calls[0].cmd)
 
 
+RSYNC_LISTING = """drwxr-xr-x          4,096 2026/01/02 03:04:05 .
+drwxr-xr-x          4,096 2026/01/02 03:04:05 ODT2601_leg1
+drwxr-xr-x          4,096 2026/01/02 03:04:05 ODT2601 leg 2
+-rw-r--r--             10 2026/01/02 03:04:05 ODT2601_notes.txt
+lrwxrwxrwx              7 2026/01/02 03:04:05 ODT2601_link
+drwxr-xr-x          4,096 2026/01/02 03:04:05 ODT2512
+"""
+
+
+def test_rsync_listing_dirs() -> None:
+    """Only directories whose names match count; files, links and '.' don't (#725)."""
+    assert cu.rsync_listing_dirs(RSYNC_LISTING, 'ODT2601*') == ['ODT2601 leg 2', 'ODT2601_leg1']
+    assert cu.rsync_listing_dirs(RSYNC_LISTING, 'ODT2602*') == []
+    assert cu.rsync_listing_dirs('', '*') == []
+
+
+@pytest.mark.parametrize('parent, source', [('/data', 'rsync://survey@host/module/data/'),
+                                            ('/', 'rsync://survey@host/module/')])
+def test_list_rsync_matching_dirs(fake_run, parent, source) -> None:
+    """The parent's contents are listed with the connection test's options (#725)."""
+    fake_run.on('rsync', stdout=RSYNC_LISTING)
+    assert cu.list_rsync_matching_dirs('host/module', 'survey', parent, 'ODT2601*', '/tmp/pw') == (
+        True, ['ODT2601 leg 2', 'ODT2601_leg1'])
+    assert fake_run.calls[0].cmd == ['rsync', '--no-motd', '--contimeout=5', '--password-file=/tmp/pw',
+                                     source]
+
+
+def test_list_rsync_matching_dirs_failures(fake_run) -> None:
+    """A parent that can't be listed, or no rsync, fails with the error (#725)."""
+    fake_run.on('rsync', returncode=23, stderr='change_dir "/data" failed\n')
+    assert cu.list_rsync_matching_dirs('host/module', 'anonymous', '/data', '*') == (
+        False, 'change_dir "/data" failed')
+    assert not any(arg.startswith('--password-file') for arg in fake_run.calls[0].cmd)
+
+    fake_run.on('rsync', raises=FileNotFoundError('rsync'))
+    assert cu.list_rsync_matching_dirs('host/module', 'anonymous', '/data', '*')[0] is False
+
+
 def test_rsync_write_access_uploads_then_deletes(fake_run, tmp_path) -> None:
     """The test file is uploaded, then deleted by syncing an empty directory (#233)."""
     assert cu.test_rsync_write_access('host/module/', 'survey', str(tmp_path), '/tmp/pw') == (True, '')
@@ -191,6 +229,25 @@ def test_ssh_connection_with_key(fake_run) -> None:
     """A key login runs ssh directly, in batch mode."""
     cu.test_ssh_connection('host', 'survey', None, True)
     assert fake_run.calls[0].cmd[0] == 'ssh' and 'BatchMode=yes' in fake_run.calls[0].cmd
+
+
+def test_list_ssh_matching_dirs(fake_run) -> None:
+    """The parent is listed with ls -p; only matching directories count (#725)."""
+    fake_run.on('sshpass', stdout='./\n../\nODT2601_leg1/\nODT2601 leg 2/\nODT2601_notes.txt\n'
+                                  'ODT2601_link\nODT2512/\n')
+    assert cu.list_ssh_matching_dirs('host', 'survey', '/data', 'ODT2601*', SECRET, False) == (
+        True, ['ODT2601 leg 2', 'ODT2601_leg1'])
+    call = fake_run.calls[0]
+    assert call.cmd[-2:] == ['survey@host', 'ls -1Ap "/data"']
+    assert call.files[call.cmd[2]] == f'{SECRET}\n'
+    fake_run.assert_not_in_commands(SECRET)
+
+
+def test_list_ssh_matching_dirs_failure(fake_run) -> None:
+    """A parent that can't be listed fails with ssh's error (#725)."""
+    fake_run.on('ssh', returncode=2, stderr='ls: cannot access /data: No such file or directory\n')
+    assert cu.list_ssh_matching_dirs('host', 'survey', '/data', '*', None, True) == (
+        False, 'ls: cannot access /data: No such file or directory')
 
 
 def test_ssh_connection_failure(fake_run) -> None:

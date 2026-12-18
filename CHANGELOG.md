@@ -18,6 +18,7 @@ All notable changes to OpenVDM are documented here, organized by release tag aga
 
 ### Fixed
 - **The license link in the page footer** went to a page that doesn't exist; it now opens the MIT License in OpenVDM's repository (#723).
+- **Test Setup passed a wildcard source with no matching directory:** for an rsync or SSH collection system transfer whose Source Directory ends in a wildcard, e.g. `/data/{cruiseID}*`, Test Setup and the source test at the start of each run only checked that the parent directory existed. Before a matching directory had been created, they passed and the transfer then failed with "No source directories found matching". They now list the parent and fail with "No directories matching wildcard pattern", as local, SMB and FTP sources already did (#725).
 - **Chart time labels zoomed in to under a second** showed the month where the minutes belong (e.g. 12:12:56.789 for 12:34:56.789 in December) in the Data Dashboard and lowering charts (#720).
 - **The data dashboard worker killed for memory:** on a 2 GB server, the kernel killed it repeatedly while it built the sample data's dashboard. Measured on the sample data:
   - **Peak memory:** a 42 MB GPS (GGA) log took the worker to 528 MB. The GGA and Sprint parsers built a geopy `Point` for every position, row by row, to work out distances and speeds. They now compute them on whole columns, with the same formula and earth radius (`distances_nm()` in `openvdm_plugin.py`; identical results). That file now peaks at 296 MB, and parses in 3.6 s instead of 21 s.

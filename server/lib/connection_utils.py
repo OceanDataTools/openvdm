@@ -486,6 +486,72 @@ def test_rsync_connection(server, user, password_file=None):
         return False, detail
 
 
+def rsync_listing_dirs(listing: str, pattern: str) -> list:
+    """Return the directories in an rsync listing whose names match a wildcard pattern.
+
+    Parses what ``rsync`` prints when it lists a directory's contents (a
+    source ending in ``/`` and no destination): one line per entry with its
+    permissions, size, date, time and name. Only entries listed as
+    directories (``d``) count, so a symbolic link to a directory doesn't.
+    The collection system transfer expands a wildcard source with it, and the
+    Source Test checks that one matches (#725).
+
+    Args:
+        listing: rsync's output.
+        pattern: ``fnmatch`` pattern for the directory names, e.g. ``ODT2601*``.
+
+    Returns:
+        list[str]: The matching directory names, sorted.
+    """
+    matches = []
+    for line in listing.splitlines():
+        parts = line.strip().split(None, 4)
+        if len(parts) < 5:
+            continue
+        file_or_dir, _, _, _, name = parts
+        if file_or_dir.startswith('d') and name not in ('.', '..') and fnmatch.fnmatch(name, pattern):
+            matches.append(name)
+    return sorted(matches)
+
+
+def list_rsync_matching_dirs(server: str, user: str, parent: str, pattern: str,
+                             password_file: Optional[str] = None) -> tuple:
+    """List the directories on an rsync server that match a wildcard source.
+
+    Lists *parent* with the same connection options as
+    :func:`test_rsync_connection` and keeps the directories whose names match
+    *pattern* (:func:`rsync_listing_dirs`) (#725).
+
+    Args:
+        server: rsync server, as ``host`` or ``host/module``.
+        user: rsync username.
+        parent: The wildcard source's parent directory within the module.
+        pattern: The wildcard source's last component, e.g. ``ODT2601*``.
+        password_file: File holding the rsync password, or ``None``.
+
+    Returns:
+        tuple[bool, list | str]: ``(True, names)`` with the matching directory
+        names (possibly none), or ``(False, detail)`` with the error output if
+        *parent* can't be listed.
+    """
+    flags = ['--no-motd', '--contimeout=5']
+    extra_args = [f'--password-file={password_file}'] if password_file is not None else None
+    source = f"rsync://{user}@{server}{parent.rstrip('/')}/"
+    cmd = build_rsync_command(flags, extra_args, source, None, None)
+
+    logging.debug("list_rsync_matching_dirs cmd: %s", ' '.join(cmd))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except (subprocess.SubprocessError, OSError) as exc:
+        logging.error("rsync listing of %s failed: %s", parent, exc)
+        return False, str(exc)
+    if proc.returncode not in [0, 24]:
+        detail = proc.stderr.strip()
+        logging.error("rsync listing of %s failed: %s", parent, detail)
+        return False, detail
+    return True, rsync_listing_dirs(proc.stdout, pattern)
+
+
 def test_rsync_write_access(server, user, tmpdir, password_file=None):
     """Test that the transfer can write to an rsync server.
 
@@ -585,6 +651,22 @@ def build_ssh_command(flags, user, server, post_cmd, passwd_file, use_pubkey):
 def _run_ssh_test(post_cmd, user, server, passwd, use_pubkey, label):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Run a command on an SSH server for a connection test.
 
+    Like :func:`_run_ssh_command`, without the command's output.
+
+    Returns:
+        tuple[bool, str]: ``(True, "")`` on success, or ``(False, detail)``
+        with the error output.
+
+    Raises:
+        ValueError: If there's no password and *use_pubkey* is false.
+    """
+    success, output = _run_ssh_command(post_cmd, user, server, passwd, use_pubkey, label)
+    return success, "" if success else output
+
+
+def _run_ssh_command(post_cmd, user, server, passwd, use_pubkey, label):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    """Run a command on an SSH server for a connection test and return its output.
+
     The password, if used, is passed to ``sshpass`` in a file
     (:func:`ssh_password_file`), not on the command line (#426).
 
@@ -598,8 +680,8 @@ def _run_ssh_test(post_cmd, user, server, passwd, use_pubkey, label):  # pylint:
         label: The test's name for log messages, e.g. ``"SSH connection test"``.
 
     Returns:
-        tuple[bool, str]: ``(True, "")`` on success, or ``(False, detail)``
-        with the error output.
+        tuple[bool, str]: ``(True, stdout)`` on success, or ``(False,
+        detail)`` with the error output.
 
     Raises:
         ValueError: If there's no password and *use_pubkey* is false.
@@ -621,7 +703,7 @@ def _run_ssh_test(post_cmd, user, server, passwd, use_pubkey, label):  # pylint:
         detail = str(exc)
         logging.error("%s failed: %s", label, detail)
         return False, detail
-    return True, ""
+    return True, proc.stdout
 
 
 def test_ssh_connection(server, user, passwd, use_pubkey):
@@ -660,6 +742,41 @@ def test_ssh_remote_directory(server, user, remote_dir, passwd, use_pubkey):
 
     return _run_ssh_test(f'ls "{remote_dir}"', user, server, passwd, use_pubkey,
                          "SSH destination test")
+
+
+def list_ssh_matching_dirs(server: str, user: str, parent: str, pattern: str,
+                           passwd: Optional[str], use_pubkey: bool) -> tuple:  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    """List the directories on an SSH server that match a wildcard source.
+
+    Runs ``ls -1Ap`` on *parent*, which marks directories with a trailing
+    ``/`` (a symbolic link to a directory isn't marked, as the transfer's rsync
+    listing doesn't count it either), and keeps the directories whose names
+    match *pattern* (#725).
+
+    Args:
+        server: SSH server hostname or address.
+        user: SSH username.
+        parent: Absolute path of the wildcard source's parent directory.
+        pattern: The wildcard source's last component, e.g. ``ODT2601*``.
+        passwd: SSH password; ignored when *use_pubkey* is true.
+        use_pubkey: Authenticate with the local user's SSH key instead of a
+            password.
+
+    Returns:
+        tuple[bool, list | str]: ``(True, names)`` with the matching directory
+        names (possibly none), or ``(False, detail)`` with the error output if
+        *parent* can't be listed.
+
+    Raises:
+        ValueError: If there's no password and *use_pubkey* is false.
+    """
+    success, output = _run_ssh_command(f'ls -1Ap "{parent}"', user, server, passwd, use_pubkey,
+                                       "SSH source listing")
+    if not success:
+        return False, output
+    names = [line[:-1] for line in output.splitlines() if line.endswith('/')]
+    return True, sorted(name for name in names
+                        if name not in ('./', '../') and fnmatch.fnmatch(name, pattern))
 
 
 def test_ssh_write_access(server, user, dest_dir, passwd, use_pubkey):
@@ -2005,8 +2122,18 @@ def test_cst_source(cst_cfg, source_dir):
 
             results.append({"partName": "Rsync connection", "result": "Pass"})
 
-            check_dir = wildcard_parent if source_has_wildcard else source_dir
-            contest_success, contest_detail = test_rsync_connection(f"{cst_cfg['rsyncServer']}{check_dir}", cst_cfg['rsyncUser'], password_file)
+            if source_has_wildcard:
+                # The parent existing isn't enough: a directory must match (#725)
+                contest_success, listing = list_rsync_matching_dirs(
+                    cst_cfg['rsyncServer'], cst_cfg['rsyncUser'], wildcard_parent, wildcard_pattern,
+                    password_file)
+                contest_detail = '' if contest_success else listing
+                if contest_success and not listing:
+                    reason = f"No directories matching wildcard pattern: {source_dir} on the Rsync Server: {cst_cfg['rsyncServer']}"
+                    results.append({"partName": "Source directory", "result": "Fail", "reason": reason})
+                    return results
+            else:
+                contest_success, contest_detail = test_rsync_connection(f"{cst_cfg['rsyncServer']}{source_dir}", cst_cfg['rsyncUser'], password_file)
             if not contest_success:
                 if source_has_wildcard:
                     reason = f"Unable to find parent directory: {wildcard_parent} on the Rsync Server: {cst_cfg['rsyncServer']}"
@@ -2051,8 +2178,18 @@ def test_cst_source(cst_cfg, source_dir):
 
             results.extend([{"partName": "SSH connection", "result": "Pass"}])
 
-            check_dir = wildcard_parent if source_has_wildcard else source_dir
-            contest_success, contest_detail = test_ssh_remote_directory(cst_cfg['sshServer'], cst_cfg['sshUser'], check_dir, passwd=ssh_pass, use_pubkey=use_pubkey)
+            if source_has_wildcard:
+                # The parent existing isn't enough: a directory must match (#725)
+                contest_success, listing = list_ssh_matching_dirs(
+                    cst_cfg['sshServer'], cst_cfg['sshUser'], wildcard_parent, wildcard_pattern,
+                    ssh_pass, use_pubkey)
+                contest_detail = '' if contest_success else listing
+                if contest_success and not listing:
+                    reason = f"No directories matching wildcard pattern: {source_dir}"
+                    results.append({"partName": "Source directory", "result": "Fail", "reason": reason})
+                    return results
+            else:
+                contest_success, contest_detail = test_ssh_remote_directory(cst_cfg['sshServer'], cst_cfg['sshUser'], source_dir, ssh_pass, use_pubkey)
 
             if not contest_success:
                 if source_has_wildcard:

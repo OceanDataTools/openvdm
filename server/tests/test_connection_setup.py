@@ -195,17 +195,45 @@ def test_rsync_source(monkeypatch, fake_run) -> None:
         return True, ''
 
     monkeypatch.setattr(cu, 'test_rsync_connection', connection)
+    assert parts(cu.test_cst_source(_cst(2, rsyncPass='p@ss'), '/data/xbt')) == [
+        ('Rsync connection', 'Pass'), ('Source directory', 'Pass')]
+    assert seen == [('host/module', 'p@ss', '0o600'), ('host/module/data/xbt', 'p@ss', '0o600')]
+
+
+def test_rsync_wildcard_source(monkeypatch) -> None:
+    """A wildcard source lists its parent and passes when a directory matches (#725)."""
+    listed = []
+
+    def listing(server, user, parent, pattern, password_file):
+        listed.append((server, parent, pattern, Path(password_file).read_text(encoding='utf-8')))
+        return True, ['xbt_01']
+
+    _replace(monkeypatch, test_rsync_connection=lambda *args: (True, ''),
+             list_rsync_matching_dirs=listing)
     assert parts(cu.test_cst_source(_cst(2, rsyncPass='p@ss'), '/data/xbt*')) == [
         ('Rsync connection', 'Pass'), ('Source directory', 'Pass')]
-    assert seen == [('host/module', 'p@ss', '0o600'), ('host/module/data', 'p@ss', '0o600')]
+    assert listed == [('host/module', '/data', 'xbt*', 'p@ss')]
+
+
+def test_rsync_wildcard_source_without_a_match(monkeypatch) -> None:
+    """A wildcard source whose parent exists but has no matching directory fails (#725)."""
+    _replace(monkeypatch, test_rsync_connection=lambda *args: (True, ''),
+             list_rsync_matching_dirs=lambda *args: (True, []))
+    results = cu.test_cst_source(_cst(2), '/data/ODT2601*')
+    assert parts(results) == [('Rsync connection', 'Pass'), ('Source directory', 'Fail')]
+    assert reasons(results)[-1] == ('No directories matching wildcard pattern: /data/ODT2601* '
+                                    'on the Rsync Server: host/module')
 
 
 def test_rsync_source_anonymous(monkeypatch) -> None:
     """Anonymous rsync logins have no password file."""
     passwords = []
     monkeypatch.setattr(cu, 'test_rsync_connection', lambda s, u, p: passwords.append(p) or (True, ''))
+    monkeypatch.setattr(cu, 'list_rsync_matching_dirs',
+                        lambda s, u, d, pattern, p: passwords.append(p) or (True, ['x1']))
     cu.test_cst_source(_cst(2, rsyncUser='anonymous', rsyncPass=None), '/data')
-    assert passwords == [None, None]
+    cu.test_cst_source(_cst(2, rsyncUser='anonymous', rsyncPass=None), '/data/x*')
+    assert passwords == [None, None, None, None]
 
 
 def test_rsync_source_without_a_password() -> None:
@@ -222,26 +250,47 @@ def test_rsync_source_without_a_password() -> None:
     ([(True, ''), (False, 'No such file')], '/data',
      [('Rsync connection', 'Pass'), ('Source directory', 'Fail')],
      'Unable to find source directory: /data on the Rsync Server: host/module — No such file'),
-    ([(True, ''), (False, '')], '/data/x*',
+    ([(True, ''), (False, 'No such file')], '/data/x*',
      [('Rsync connection', 'Pass'), ('Source directory', 'Fail')],
-     'Unable to find parent directory: /data on the Rsync Server: host/module'),
+     'Unable to find parent directory: /data on the Rsync Server: host/module — No such file'),
 ])
 def test_rsync_source_failures(monkeypatch, answers, source, expected, reason) -> None:
     """A failed login, a missing source directory, and a missing wildcard parent."""
     replies = iter(answers)
-    monkeypatch.setattr(cu, 'test_rsync_connection', lambda *args: next(replies))
+    _replace(monkeypatch, test_rsync_connection=lambda *args: next(replies),
+             list_rsync_matching_dirs=lambda *args: next(replies))
     results = cu.test_cst_source(_cst(2), source)
     assert parts(results) == expected and reasons(results)[-1] == reason
 
 
 def test_ssh_source(monkeypatch) -> None:
-    """A wildcard source checks its parent directory."""
+    """The source directory is checked with the transfer's login."""
     checked = []
     _replace(monkeypatch, test_ssh_connection=lambda *a, **k: (True, ''),
-             test_ssh_remote_directory=lambda s, u, d, **k: checked.append((d, k)) or (True, ''))
+             test_ssh_remote_directory=lambda s, u, d, p, k: checked.append((d, p, k)) or (True, ''))
+    assert parts(cu.test_cst_source(_cst(4, sshUseKey='1', sshPass=None), '/data/xbt')) == [
+        ('SSH connection', 'Pass'), ('Source directory', 'Pass')]
+    assert checked == [('/data/xbt', None, True)]
+
+
+def test_ssh_wildcard_source(monkeypatch) -> None:
+    """A wildcard source lists its parent and passes when a directory matches (#725)."""
+    listed = []
+    _replace(monkeypatch, test_ssh_connection=lambda *a, **k: (True, ''),
+             list_ssh_matching_dirs=lambda s, u, d, pattern, p, k: listed.append((d, pattern, p, k))
+             or (True, ['x1']))
     assert parts(cu.test_cst_source(_cst(4, sshUseKey='1', sshPass=None), '/data/x*')) == [
         ('SSH connection', 'Pass'), ('Source directory', 'Pass')]
-    assert checked == [('/data', {'passwd': None, 'use_pubkey': True})]
+    assert listed == [('/data', 'x*', None, True)]
+
+
+def test_ssh_wildcard_source_without_a_match(monkeypatch) -> None:
+    """A wildcard source whose parent exists but has no matching directory fails (#725)."""
+    _replace(monkeypatch, test_ssh_connection=lambda *a, **k: (True, ''),
+             list_ssh_matching_dirs=lambda *a, **k: (True, []))
+    results = cu.test_cst_source(_cst(4), '/data/ODT2601*')
+    assert parts(results) == [('SSH connection', 'Pass'), ('Source directory', 'Fail')]
+    assert reasons(results)[-1] == 'No directories matching wildcard pattern: /data/ODT2601*'
 
 
 def test_ssh_source_failures(monkeypatch) -> None:
@@ -608,7 +657,7 @@ def test_rsync_destination_anonymous(monkeypatch) -> None:
 def test_ssh_wildcard_parent_missing(monkeypatch) -> None:
     """A wildcard source's missing parent is named in the reason."""
     _replace(monkeypatch, test_ssh_connection=lambda *a, **k: (True, ''),
-             test_ssh_remote_directory=lambda *a, **k: (False, ''))
+             list_ssh_matching_dirs=lambda *a, **k: (False, ''))
     assert reasons(cu.test_cst_source(_cst(4), '/data/x*'))[-1] == 'Unable to find parent directory: /data'
 
 
