@@ -169,6 +169,19 @@ def test_wildcard_listing_time_limit(worker, fake_copy, fake_run, monkeypatch, t
     assert fake_copy.commands == []
 
 
+@pytest.mark.parametrize('transfer_type, prefix', [(2, 'rsync'), (4, 'sshpass')])
+def test_wildcard_parent_listing_error(worker, fake_copy, fake_run, monkeypatch, transfer_type, prefix) -> None:
+    """A wildcard source whose parent can't be listed fails with rsync's error, copying nothing (#736)."""
+    monkeypatch.setattr(cst_run, 'check_darwin', lambda cfg: False)
+    fake_run.on(prefix, returncode=23,
+                stderr='rsync: [sender] change_dir "/data" failed: No such file or directory (2)\n')
+    result = worker(transferType=transfer_type, sourceDir='/data/run*').transfer_from_source(None)
+    assert result == {'verdict': False, 'files': [],
+                      'reason': 'Error listing /data to expand wildcard run*: rsync exited with code 23: '
+                                'rsync: [sender] change_dir "/data" failed: No such file or directory (2)'}
+    assert fake_copy.commands == []
+
+
 def test_unknown_transfer_type(worker) -> None:
     """An unknown transfer type fails before anything is mounted."""
     assert worker(transferType=9).transfer_from_source(None) == {'verdict': False, 'reason': 'Unknown transfer type'}
