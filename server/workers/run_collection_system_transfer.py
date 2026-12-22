@@ -337,6 +337,10 @@ def _listing_time_limit_reason(message: str, time_limit: int) -> str:
             "(rsyncTimeouts listingTimeLimit in openvdm.yaml)")
 
 
+class ListingTimedOut(Exception):
+    """A source listing was ended by ``listingTimeLimit``; its message is the failure reason (#731)."""
+
+
 def _rsync_listing_error(message: str, proc: subprocess.CompletedProcess) -> str:
     """Return the failure reason for an rsync source listing that failed.
 
@@ -582,6 +586,8 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
         Returns a list of (concrete_source_dir, dest_basename) tuples.
         dest_basename is the directory name to create under dest_dir; None if no wildcard.
         Returns an empty list if wildcards are present but no directories match.
+        Raises ListingTimedOut when listing an rsync or SSH source's parent
+        directory takes longer than listingTimeLimit (#731).
         """
 
         if not has_wildcard(source_dir):
@@ -619,9 +625,8 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
             if ended == 'stopped':
                 return []
             if ended:
-                logging.warning("%s", _listing_time_limit_reason(
+                raise ListingTimedOut(_listing_time_limit_reason(
                     f"Listing {parent} to expand wildcard {pattern}", limits['listingTimeLimit']))
-                return []
             if proc.returncode != 0:
                 logging.warning("Unable to list %s to expand wildcard: %s", parent, proc.stderr.strip())
                 return []
@@ -644,9 +649,8 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
             if ended == 'stopped':
                 return []
             if ended:
-                logging.warning("%s", _listing_time_limit_reason(
+                raise ListingTimedOut(_listing_time_limit_reason(
                     f"Listing {parent} to expand wildcard {pattern}", limits['listingTimeLimit']))
-                return []
             if proc.returncode != 0:
                 logging.warning("Unable to list %s to expand wildcard: %s", parent, proc.stderr.strip())
                 return []
@@ -1040,7 +1044,11 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
                 is_darwin = check_darwin(cst_cfg)
 
             # Enumerate source directories (expands wildcards if present)
-            source_pairs = self._enumerate_sources(transfer_type, source_dir, prefix, password_file, is_darwin, mount_base)
+            try:
+                source_pairs = self._enumerate_sources(transfer_type, source_dir, prefix, password_file,
+                                                       is_darwin, mount_base)
+            except ListingTimedOut as exc:
+                return {'verdict': False, 'reason': str(exc), 'files': []}
 
             all_files = {'new': [], 'updated': [], 'exclude': []}
             dirs_created = 0

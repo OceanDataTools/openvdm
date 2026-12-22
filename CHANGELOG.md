@@ -28,7 +28,7 @@ All notable changes to OpenVDM are documented here, organized by release tag aga
   4 GB is still the minimum memory for OpenVDM (#657, #658).
 - **A collection system transfer stuck listing its source:** listing an rsync or SSH source had no time limit, so a connection that stalled, or an `ssh` waiting for an answer it would never get, left the transfer Running until its worker was restarted, and Stop had no effect while it listed (#688 was one cause). Now:
   - the listing gives up when the source sends nothing for 5 minutes (rsync's `--timeout`), and an SSH listing when the connection can't be made in 30 s or answers none of ssh's keepalives for those 5 minutes (`ConnectTimeout`, `ServerAliveInterval` and `ServerAliveCountMax`, set from `ioTimeout`: a link that drops for a minute or two, such as a satellite link, can come back, and with `ioTimeout` 0 ssh sends no keepalives, #729);
-  - a listing, the staleness check's re-listing included, that takes longer than an hour fails the transfer, saying so;
+  - a listing, the staleness check's re-listing and a wildcard source's listing of its parent directory included, that takes longer than an hour fails the transfer, saying so (#731);
   - Stop ends an rsync or SSH listing, as it does a local or SMB one (#473), and nothing is copied or deleted.
   
   The new `rsyncTimeouts` block in `openvdm.yaml` sets the limits (in seconds; 0 turns one off): `ioTimeout`, and `listingTimeLimit`, which you can raise for a source that legitimately takes longer to list (#689).
