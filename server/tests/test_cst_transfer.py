@@ -157,6 +157,18 @@ def test_wildcard_source_without_matches(worker, fake_copy, tmp_path) -> None:
                       'files': []}
 
 
+@pytest.mark.parametrize('transfer_type, prefix', [(2, 'rsync'), (4, 'sshpass')])
+def test_wildcard_listing_time_limit(worker, fake_copy, fake_run, monkeypatch, transfer_type, prefix) -> None:
+    """A wildcard listing ended by listingTimeLimit fails with that reason, copying nothing (#731)."""
+    monkeypatch.setattr(cst_run, 'check_darwin', lambda cfg: False)
+    fake_run.on(prefix, hangs=True)
+    result = worker(transferType=transfer_type, sourceDir='/data/run*').transfer_from_source(None)
+    assert result == {'verdict': False, 'files': [],
+                      'reason': 'Listing /data to expand wildcard run* took longer than 3600 s '
+                                'and was ended (rsyncTimeouts listingTimeLimit in openvdm.yaml)'}
+    assert fake_copy.commands == []
+
+
 def test_unknown_transfer_type(worker) -> None:
     """An unknown transfer type fails before anything is mounted."""
     assert worker(transferType=9).transfer_from_source(None) == {'verdict': False, 'reason': 'Unknown transfer type'}

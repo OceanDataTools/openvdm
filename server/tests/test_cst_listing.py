@@ -404,12 +404,14 @@ def test_stuck_staleness_relisting(worker, fake_run, monkeypatch) -> None:
     assert result['reason'].startswith('Re-listing source directory /data took longer than 3600 s')
 
 
-def test_stuck_wildcard_listing(worker, fake_run, caplog) -> None:
-    """A wildcard listing that never ends matches nothing, and the log says why."""
-    fake_run.on('rsync', hangs=True)
-    with caplog.at_level(logging.WARNING):
-        assert worker(transferType=2)._enumerate_sources('rsync', '/data/run*') == []  # pylint: disable=protected-access
-    assert 'Listing /data to expand wildcard run* took longer than 3600 s' in caplog.text
+@pytest.mark.parametrize('transfer_type, type_name, prefix', [(2, 'rsync', 'rsync'), (4, 'ssh', 'sshpass')])
+def test_stuck_wildcard_listing(worker, fake_run, transfer_type, type_name, prefix) -> None:
+    """A wildcard listing that never ends raises the time-limit reason, not "no matches" (#731)."""
+    fake_run.on(prefix, hangs=True)
+    with pytest.raises(cst_run.ListingTimedOut) as raised:
+        worker(transferType=transfer_type)._enumerate_sources(type_name, '/data/run*')  # pylint: disable=protected-access
+    assert str(raised.value) == ('Listing /data to expand wildcard run* took longer than 3600 s '
+                                 'and was ended (rsyncTimeouts listingTimeLimit in openvdm.yaml)')
 
 
 # --- File lists: FTP ----------------------------------------------------------
