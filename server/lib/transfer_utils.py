@@ -356,8 +356,10 @@ def run_transfer_command(cmd: list, file_count: int,  # pylint: disable=too-many
                 break
 
             if idle_timeout and last_read is not None:
-                read = _rsync_bytes_read(proc.pid)
                 now = time.monotonic()
+                # Output is activity, so /proc is only read when there's none:
+                # at most once per poll_interval, not once per file (#730)
+                read = None if line else _rsync_bytes_read(proc.pid)
                 if line or (read is not None and read != last_read):
                     last_active = now
                     last_read = read if read is not None else last_read

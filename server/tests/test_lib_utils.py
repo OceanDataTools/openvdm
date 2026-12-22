@@ -602,6 +602,26 @@ def test_copy_that_keeps_reading_isnt_ended(tmp_path, monkeypatch) -> None:
     assert result['new'] == ['a.txt'] and not result['stopped']
 
 
+def test_proc_is_read_only_when_nothing_is_printed(tmp_path, monkeypatch) -> None:
+    """A line per file is activity, so /proc isn't read for each one (#730)."""
+    calls = []
+    monkeypatch.setattr(tu, '_rsync_bytes_read', lambda pid: calls.append(pid) or 100)
+    output = '\n'.join(f'>f+++++++++ file{i}.txt' for i in range(5000))
+    result = tu.run_transfer_command(_tool(tmp_path, 'rsync', output, 0), 5000,
+                                     idle_timeout=300, poll_interval=0.5)
+    assert len(result['new']) == 5000
+    assert len(calls) < 10    # the first reading, and one per empty poll
+
+
+def test_output_alone_keeps_a_copy_going(tmp_path, monkeypatch) -> None:
+    """A copy that keeps printing isn't ended, even when /proc shows no new reads (#730)."""
+    monkeypatch.setattr(tu, '_rsync_bytes_read', lambda pid: 100)
+    printing = "for i in 1 2 3 4 5 6 7 8; do echo \">f+++++++++ b$i.txt\"; sleep 0.25; done"
+    result = tu.run_transfer_command(_tool(tmp_path, 'rsync', '>f+++++++++ a.txt', 0, then=printing), 9,
+                                     idle_timeout=1, poll_interval=0.1)
+    assert len(result['new']) == 9 and not result['stopped']
+
+
 def test_idle_timeout_is_off_without_proc(tmp_path, monkeypatch) -> None:
     """Without /proc (e.g. macOS) the copy isn't ended for printing nothing."""
     monkeypatch.setattr(tu, '_rsync_bytes_read', lambda pid: None)
