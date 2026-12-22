@@ -359,7 +359,7 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):
                 io_timeout = transfer_utils.rsync_timeouts(self.ovdm.config)['ioTimeout']
                 flags = build_rsync_options(cdt_cfg, mode='real', is_darwin=is_darwin,
                                             io_timeout=io_timeout)
-                extra_args = ['-e', transfer_utils.SSH_COMMAND]
+                extra_args = ['-e', transfer_utils.ssh_command(io_timeout)]
                 cmd = build_rsync_command(flags, extra_args, self.shipboard_data_warehouse_config['shipboardDataWarehouseBaseDir'].rstrip('/') + '/', dest_dir.rstrip('/') + '/', include_file)
 
                 use_sshpass = True

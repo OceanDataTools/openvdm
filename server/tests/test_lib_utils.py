@@ -641,6 +641,20 @@ def test_rsync_timeouts_defaults_and_settings(caplog) -> None:
     assert tu.rsync_timeouts({'rsyncTimeouts': None}) == {'ioTimeout': 300, 'listingTimeLimit': 3600}
 
 
+def test_ssh_command_keepalives_follow_io_timeout() -> None:
+    """ssh gives up on a silent connection after ioTimeout, not before; 0 means never (#729)."""
+    assert tu.ssh_command(300) == ('ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 '
+                                   '-o ServerAliveCountMax=20')
+    assert tu.ssh_command(0) == 'ssh -o ConnectTimeout=30'
+    # Rounded up, so ssh never gives up before rsync's --timeout would
+    assert tu.ssh_command(100).endswith('ServerAliveInterval=15 -o ServerAliveCountMax=7')
+    assert tu.ssh_command(10).endswith('ServerAliveInterval=10 -o ServerAliveCountMax=1')
+    for io_timeout in range(1, 400):
+        options = dict(option.split('=') for option in tu.ssh_command(io_timeout).split()[2::2])
+        interval, count = int(options['ServerAliveInterval']), int(options['ServerAliveCountMax'])
+        assert interval * count >= io_timeout > interval * (count - 1)
+
+
 def test_run_listing_command_runs_to_the_end() -> None:
     """A command that finishes returns its output, as subprocess.run would."""
     proc, ended = tu.run_listing_command(

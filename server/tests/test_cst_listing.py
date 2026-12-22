@@ -123,7 +123,7 @@ def test_enumerate_ssh_wildcard(worker, fake_run) -> None:
     assert w._enumerate_sources('ssh', '/data/run0[12]') == [('/data/run01', 'run01'), ('/data/run02', 'run02')]  # pylint: disable=protected-access
     cmd = fake_run.calls[0].cmd
     assert cmd[:2] == ['sshpass', '-f'] and cmd[3:] == ['rsync', '--protect-args', '--timeout=300', '-e',
-                                                        transfer_utils.SSH_COMMAND, 'survey@host:/data/']
+                                                        transfer_utils.ssh_command(300), 'survey@host:/data/']
     fake_run.assert_not_in_commands('ssh-pw')
 
     w._enumerate_sources('ssh', '/data/run*', is_darwin=True)  # pylint: disable=protected-access
@@ -313,7 +313,7 @@ def test_ssh_file_list(worker, fake_run) -> None:
     assert len(w.build_cst_filelist()['files']['include']) == 3
     cmd = fake_run.calls[0].cmd
     assert cmd[:2] == ['sshpass', '-f'] and '--protect-args' in cmd and cmd[-3:] == [
-        '-e', transfer_utils.SSH_COMMAND, 'survey@host:/data/']
+        '-e', transfer_utils.ssh_command(300), 'survey@host:/data/']
     fake_run.assert_not_in_commands('ssh-pw')
 
     w.build_cst_filelist(is_darwin=True)
