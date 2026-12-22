@@ -132,10 +132,13 @@ def test_enumerate_ssh_wildcard(worker, fake_run) -> None:
 
 @pytest.mark.parametrize('transfer_type, prefix', [('rsync', 'rsync'), ('ssh', 'sshpass')])
 def test_enumerate_remote_wildcard_failures(worker, fake_run, transfer_type, prefix) -> None:
-    """A failed listing, or nothing matching, finds no sources."""
+    """A failed listing raises rsync's error (#736); a listing matching nothing finds no sources."""
     w = worker(transferType=2 if transfer_type == 'rsync' else 4)
-    fake_run.on(prefix, returncode=5, stderr='auth failed')
-    assert w._enumerate_sources(transfer_type, '/data/run*') == []  # pylint: disable=protected-access
+    fake_run.on(prefix, returncode=5, stderr='@ERROR: auth failed on module data')
+    with pytest.raises(cst_run.SourceListingFailed) as raised:
+        w._enumerate_sources(transfer_type, '/data/run*')  # pylint: disable=protected-access
+    assert str(raised.value) == ('Error listing /data to expand wildcard run*: rsync exited with code 5: '
+                                 '@ERROR: auth failed on module data')
     fake_run.on(prefix, stdout='drwxr-xr-x 4,096 2026/10/22 10:00:00 other\n')
     assert w._enumerate_sources(transfer_type, '/data/run*') == []  # pylint: disable=protected-access
 
@@ -408,7 +411,7 @@ def test_stuck_staleness_relisting(worker, fake_run, monkeypatch) -> None:
 def test_stuck_wildcard_listing(worker, fake_run, transfer_type, type_name, prefix) -> None:
     """A wildcard listing that never ends raises the time-limit reason, not "no matches" (#731)."""
     fake_run.on(prefix, hangs=True)
-    with pytest.raises(cst_run.ListingTimedOut) as raised:
+    with pytest.raises(cst_run.SourceListingFailed) as raised:
         worker(transferType=transfer_type)._enumerate_sources(type_name, '/data/run*')  # pylint: disable=protected-access
     assert str(raised.value) == ('Listing /data to expand wildcard run* took longer than 3600 s '
                                  'and was ended (rsyncTimeouts listingTimeLimit in openvdm.yaml)')

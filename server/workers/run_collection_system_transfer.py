@@ -337,8 +337,13 @@ def _listing_time_limit_reason(message: str, time_limit: int) -> str:
             "(rsyncTimeouts listingTimeLimit in openvdm.yaml)")
 
 
-class ListingTimedOut(Exception):
-    """A source listing was ended by ``listingTimeLimit``; its message is the failure reason (#731)."""
+class SourceListingFailed(Exception):
+    """A source listing failed or was ended by ``listingTimeLimit``; its message is the failure reason.
+
+    Raised by ``_enumerate_sources()`` when it can't list a wildcard source's
+    parent directory, so the transfer fails with the cause rather than "No
+    source directories found matching" (#731, #736).
+    """
 
 
 def _rsync_listing_error(message: str, proc: subprocess.CompletedProcess) -> str:
@@ -586,8 +591,8 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
         Returns a list of (concrete_source_dir, dest_basename) tuples.
         dest_basename is the directory name to create under dest_dir; None if no wildcard.
         Returns an empty list if wildcards are present but no directories match.
-        Raises ListingTimedOut when listing an rsync or SSH source's parent
-        directory takes longer than listingTimeLimit (#731).
+        Raises SourceListingFailed when listing an rsync or SSH source's parent
+        directory fails (#736) or takes longer than listingTimeLimit (#731).
         """
 
         if not has_wildcard(source_dir):
@@ -625,11 +630,11 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
             if ended == 'stopped':
                 return []
             if ended:
-                raise ListingTimedOut(_listing_time_limit_reason(
+                raise SourceListingFailed(_listing_time_limit_reason(
                     f"Listing {parent} to expand wildcard {pattern}", limits['listingTimeLimit']))
             if proc.returncode != 0:
-                logging.warning("Unable to list %s to expand wildcard: %s", parent, proc.stderr.strip())
-                return []
+                raise SourceListingFailed(_rsync_listing_error(
+                    f"Error listing {parent} to expand wildcard {pattern}", proc))
             matches = rsync_listing_dirs(proc.stdout, pattern)
             if not matches:
                 logging.warning("No directories matched wildcard: %s", source_dir)
@@ -649,11 +654,11 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
             if ended == 'stopped':
                 return []
             if ended:
-                raise ListingTimedOut(_listing_time_limit_reason(
+                raise SourceListingFailed(_listing_time_limit_reason(
                     f"Listing {parent} to expand wildcard {pattern}", limits['listingTimeLimit']))
             if proc.returncode != 0:
-                logging.warning("Unable to list %s to expand wildcard: %s", parent, proc.stderr.strip())
-                return []
+                raise SourceListingFailed(_rsync_listing_error(
+                    f"Error listing {parent} to expand wildcard {pattern}", proc))
             matches = rsync_listing_dirs(proc.stdout, pattern)
             if not matches:
                 logging.warning("No directories matched wildcard: %s", source_dir)
@@ -1047,7 +1052,7 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
             try:
                 source_pairs = self._enumerate_sources(transfer_type, source_dir, prefix, password_file,
                                                        is_darwin, mount_base)
-            except ListingTimedOut as exc:
+            except SourceListingFailed as exc:
                 return {'verdict': False, 'reason': str(exc), 'files': []}
 
             all_files = {'new': [], 'updated': [], 'exclude': []}
