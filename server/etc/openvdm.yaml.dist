@@ -69,9 +69,10 @@ rcloneConcurrency:
 #     --timeout), for listing collection system transfers' rsync and SSH
 #     sources and for copies to or from another host (rsync and SSH sources,
 #     rsync cruise data transfers, ship-to-shore over SSH). A copy is also
-#     ended when its rsync reads nothing for this long. A slow copy that keeps
-#     receiving isn't affected. The transfer fails, and its next run copies the
-#     rest (#689, #711).
+#     ended when its rsync reads nothing for this long, and an SSH connection
+#     when it answers none of ssh's keepalives for this long. A slow copy that
+#     keeps receiving isn't affected. The transfer fails, and its next run
+#     copies the rest (#689, #711, #729).
 #   listingTimeLimit: how long listing a collection system transfer's rsync or
 #     SSH source may take; raise it for sources that legitimately take longer
 #     to list (#689).

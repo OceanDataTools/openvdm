@@ -634,7 +634,8 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
         if transfer_type == 'ssh':
             user = cst_cfg['sshUser']
             host = cst_cfg['sshServer']
-            cmd = ['rsync', f"--timeout={limits['ioTimeout']}", '-e', transfer_utils.SSH_COMMAND,
+            cmd = ['rsync', f"--timeout={limits['ioTimeout']}", '-e',
+                   transfer_utils.ssh_command(limits['ioTimeout']),
                    f"{user}@{host}:{parent}/"]
             if not is_darwin:
                 cmd.insert(1, '--protect-args')
@@ -782,7 +783,7 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
                             f"{cst_cfg['rsyncServer']}"
                             f"{raw_source_dir}/"]
             elif transfer_type == 'ssh':
-                command += ['-e', transfer_utils.SSH_COMMAND,
+                command += ['-e', transfer_utils.ssh_command(limits['ioTimeout']),
                             f"{cst_cfg['sshUser']}@"
                             f"{cst_cfg['sshServer']}:{raw_source_dir}/"]
                 if not is_darwin:
@@ -1109,7 +1110,7 @@ class OVDMGearmanWorker(python3_gearman.GearmanWorker):  # pylint: disable=too-m
 
                 extra_args = []
                 if transfer_type == 'ssh':
-                    extra_args = ['-e', transfer_utils.SSH_COMMAND]
+                    extra_args = ['-e', transfer_utils.ssh_command(io_timeout)]
                 elif transfer_type == 'rsync':
                     extra_args = [f"--password-file={password_file}"]
 

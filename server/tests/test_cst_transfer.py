@@ -287,6 +287,20 @@ def test_rsync_transfer_without_a_password(worker) -> None:
         'rsyncPass not available')
 
 
+def test_ssh_transfer_without_io_timeout(worker, fake_copy, fake_run, fake_ovdm, monkeypatch) -> None:
+    """With ioTimeout 0, ssh sends no keepalives, so nothing gives up on a quiet link (#729)."""
+    fake_ovdm.config['rsyncTimeouts'] = {'ioTimeout': 0}
+    monkeypatch.setattr(cst_run, 'check_darwin', lambda cfg: False)
+    fake_run.on('sshpass', stdout='-rw-r--r--  10 2026/10/22 10:00:00 a.raw\n')
+    w = worker(transferType=4)
+    os.makedirs(w.dest_dir)
+
+    assert w.transfer_from_source(None)['files']['new'] == ['a.raw']
+    for cmd in (fake_run.calls[0].cmd, fake_copy.commands[0]):
+        assert cmd[cmd.index('-e') + 1] == 'ssh -o ConnectTimeout=30'
+    assert fake_copy.idle_timeouts == [0]
+
+
 def test_rsync_password_file_cant_be_written(worker, monkeypatch) -> None:
     """A password file that cannot be written fails the transfer."""
     monkeypatch.setattr(cst_run.os, 'chmod', Mock(side_effect=PermissionError('denied')))
@@ -302,7 +316,7 @@ def test_ssh_transfer(worker, fake_copy, fake_run, monkeypatch) -> None:
 
     assert w.transfer_from_source(None)['files']['new'] == ['a.raw']
     cmd = fake_copy.commands[0]
-    assert cmd[:2] == ['sshpass', '-f'] and cmd[cmd.index('-e') + 1] == transfer_utils.SSH_COMMAND
+    assert cmd[:2] == ['sshpass', '-f'] and cmd[cmd.index('-e') + 1] == transfer_utils.ssh_command(300)
     assert '--timeout=300' in cmd and fake_copy.idle_timeouts == [300]
     assert cmd[-2] == 'survey@host:/data/'
 

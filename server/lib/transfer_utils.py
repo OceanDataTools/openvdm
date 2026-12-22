@@ -49,9 +49,10 @@ RSYNC_OK_CODES = (0, 24)
 # listings and copies (#689, #711), and the time a source listing may take
 RSYNC_TIMEOUT_DEFAULTS = {'ioTimeout': 300, 'listingTimeLimit': 3600}
 
-# The ssh that rsync lists and copies over: it gives up connecting after 30 s,
-# and on a connection that stops answering 4 keepalives 15 s apart (#689, #711)
-SSH_COMMAND = 'ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4'
+# How long the ssh that rsync lists and copies over may take to connect, and
+# the most time between its keepalives (#689, #711, #729)
+SSH_CONNECT_TIMEOUT = 30
+SSH_KEEPALIVE_INTERVAL = 15
 
 # A file listed for the transfer (--files-from) but gone by the time rsync
 # looks for it gives code 23 with only this error; that's also a vanished file
@@ -490,6 +491,32 @@ def rsync_timeouts(config: dict) -> dict:
             continue
         limits[key] = value
     return limits
+
+
+def ssh_command(io_timeout: int) -> str:
+    """Return the ssh command that rsync lists and copies over (its ``-e``).
+
+    ssh gives up connecting after :data:`SSH_CONNECT_TIMEOUT` seconds and, when
+    *io_timeout* is set, on a connection that answers none of its keepalives
+    for that long, so a connection that stops answering is ended when rsync's
+    ``--timeout`` would end it, and not before: a satellite link may drop for a
+    minute or two and come back. With *io_timeout* 0 there are no keepalives,
+    as with plain ``ssh`` (#689, #711, #729).
+
+    Args:
+        io_timeout: ``rsyncTimeouts``' ``ioTimeout`` in seconds (see
+            :func:`rsync_timeouts`); 0 for no limit.
+
+    Returns:
+        str: The command, e.g. ``ssh -o ConnectTimeout=30 -o
+        ServerAliveInterval=15 -o ServerAliveCountMax=20`` for 300 s.
+    """
+    command = f'ssh -o ConnectTimeout={SSH_CONNECT_TIMEOUT}'
+    if not io_timeout:
+        return command
+    interval = min(SSH_KEEPALIVE_INTERVAL, io_timeout)
+    count = -(-io_timeout // interval)    # rounded up: at least io_timeout
+    return f'{command} -o ServerAliveInterval={interval} -o ServerAliveCountMax={count}'
 
 
 def run_listing_command(cmd: list, should_stop: Optional[Callable[[], bool]] = None,

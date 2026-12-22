@@ -200,7 +200,7 @@ def test_rsync_over_ssh(worker, fake_ovdm, warehouse, copy, monkeypatch) -> None
     assert '--bwlimit=128' in call.command and '--protect-args' in call.command
     # A stalled copy fails instead of holding the transfer (#711)
     assert '--timeout=300' in call.command and call.idle_timeout == 300
-    assert call.command[call.command.index('-e') + 1] == s2s_run.transfer_utils.SSH_COMMAND
+    assert call.command[call.command.index('-e') + 1] == s2s_run.transfer_utils.ssh_command(300)
 
 
 def test_rclone_remote(worker, fake_ovdm, warehouse, copy, monkeypatch) -> None:
