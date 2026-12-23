@@ -17,6 +17,7 @@ import logging
 import os
 import queue
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -218,6 +219,151 @@ def error_detail(tool: str, lines: list) -> str:
     return re.sub(r'^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\s+)?([A-Z]+\s*:\s*)?', '', matches[-1])
 
 
+# How long a command that's ended (Stop or a limit) has to exit after SIGTERM
+# before it and its descendants get SIGKILL, and how long its output pipes may
+# then stay open before they're given up on (#732)
+TERMINATE_GRACE = 10.0
+PIPE_GRACE = 5.0
+
+
+def _process_table() -> dict:
+    """Return the system's processes from ``/proc`` (#711, #732).
+
+    Returns:
+        dict: ``{pid: (ppid, name, start_time)}``, where *start_time* is the
+        process's start in clock ticks since boot (``/proc/<pid>/stat`` field
+        22), which tells a process from a later one given the same PID. Empty
+        without ``/proc`` (e.g. on macOS).
+    """
+    table = {}
+    if not os.path.isdir('/proc'):
+        return table
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f'/proc/{entry}/stat', encoding='utf-8') as stat:
+                fields = stat.read()
+        except OSError:
+            continue
+        # "<pid> (<comm>) <state> <ppid> ...": comm may contain spaces
+        rest = fields[fields.rfind(')') + 2:].split()
+        try:
+            table[int(entry)] = (int(rest[1]), fields[fields.find('(') + 1:fields.rfind(')')], int(rest[19]))
+        except (IndexError, ValueError):
+            continue
+    return table
+
+
+def _descendants(pid: int, table: dict) -> list:
+    """Return the IDs of *pid*'s descendants in a :func:`_process_table`, children first.
+
+    Args:
+        pid: The process whose descendants to find.
+        table: A :func:`_process_table`.
+
+    Returns:
+        list: The descendants' process IDs, not including *pid*.
+    """
+    children = {}
+    for child, (parent, _name, _start) in table.items():
+        children.setdefault(parent, []).append(child)
+    found, todo = [], list(children.get(pid, []))
+    while todo:
+        current = todo.pop(0)
+        if current in found:
+            continue
+        found.append(current)
+        todo.extend(children.get(current, []))
+    return found
+
+
+def _signal_if_same(pid: int, start_time: int, sig: int) -> bool:
+    """Send *sig* to *pid* if it's still the process that started at *start_time*.
+
+    Args:
+        pid: The process ID.
+        start_time: Its start time from :func:`_process_table`.
+        sig: The signal, e.g. ``signal.SIGTERM``.
+
+    Returns:
+        bool: Whether the process was still running and was signalled.
+    """
+    try:
+        with open(f'/proc/{pid}/stat', encoding='utf-8') as stat:
+            fields = stat.read()
+        if int(fields[fields.rfind(')') + 2:].split()[19]) != start_time:
+            return False    # gone, and the PID reused
+        os.kill(pid, sig)
+        return True
+    except (OSError, IndexError, ValueError):
+        return False
+
+
+def _end_process_tree(proc: subprocess.Popen, grace: Optional[float] = None) -> int:
+    """End a command and everything it started, and return its exit code (#732).
+
+    Signalling only the command's own process isn't enough: a process it
+    started, e.g. the ``ssh`` rsync runs, can outlive it while the other end
+    keeps the connection open, and hold the command's output pipes open, so a
+    caller waiting for them never returns. Its descendants are found from
+    ``/proc`` *before* anything is signalled, since they're re-parented once
+    it exits. All get SIGTERM; after *grace* seconds, those still running get
+    SIGKILL. The command stays in the worker's process group, so Supervisor's
+    ``killasgroup`` still ends it with a killed worker. Without ``/proc``
+    only the command itself is signalled.
+
+    Args:
+        proc: The running command.
+        grace: Seconds to wait after SIGTERM; :data:`TERMINATE_GRACE` if not given.
+
+    Returns:
+        int: The command's exit code.
+    """
+    grace = TERMINATE_GRACE if grace is None else grace
+    table = _process_table()
+    tree = [(pid, table[pid][2]) for pid in _descendants(proc.pid, table)]
+    proc.terminate()
+    for pid, start_time in tree:
+        _signal_if_same(pid, start_time, signal.SIGTERM)
+    try:
+        returncode = proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        logging.warning("%s didn't exit within %g s of SIGTERM; killing it", proc.args[0], grace)
+        proc.kill()
+        returncode = proc.wait()
+    # Give the descendants a moment to follow, then kill what's left
+    deadline = time.monotonic() + min(grace, 1.0)
+    while time.monotonic() < deadline and any(os.path.exists(f'/proc/{pid}') for pid, _start in tree):
+        time.sleep(0.05)
+    for pid, start_time in tree:
+        if _signal_if_same(pid, start_time, signal.SIGKILL):
+            logging.warning("Killed process %d left by %s", pid, proc.args[0])
+    return returncode
+
+
+def _release_output(proc: subprocess.Popen, reader: Optional[threading.Thread]) -> None:
+    """Close a finished command's output pipe, unless a process still holds it (#732).
+
+    The reader thread ends when every process holding the pipe's write end
+    has exited. If one outside the command's process tree still holds it
+    after :data:`PIPE_GRACE` seconds, closing the pipe would wait for the
+    reader (both take the pipe's lock), so the pipe is left to the reader,
+    a daemon thread that ends when that process does.
+
+    Args:
+        proc: The finished command, with ``stdout=PIPE``.
+        reader: The thread reading its output, or ``None`` if none was started.
+    """
+    if reader is not None:
+        reader.join(timeout=PIPE_GRACE)
+        if reader.is_alive():
+            logging.warning("%s's output is still held open by another process; not waiting for it",
+                            proc.args[0])
+            return
+    proc.stdout.close()
+
+
 def _rsync_bytes_read(pid: int) -> Optional[int]:
     """Return the bytes read so far by the rsync processes of a command (#711).
 
@@ -237,28 +383,10 @@ def _rsync_bytes_read(pid: int) -> Optional[int]:
     """
     if not os.path.isdir(f'/proc/{pid}'):
         return None
-    parents = {}
-    names = {}
-    for entry in os.listdir('/proc'):
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f'/proc/{entry}/stat', encoding='utf-8') as stat:
-                fields = stat.read()
-        except OSError:
-            continue
-        # "<pid> (<comm>) <state> <ppid> ...": comm may contain spaces
-        name = fields[fields.find('(') + 1:fields.rfind(')')]
-        names[int(entry)] = name
-        parents[int(entry)] = int(fields[fields.rfind(')') + 2:].split()[1])
-    tree, todo = set(), [pid]
-    while todo:
-        current = todo.pop()
-        tree.add(current)
-        todo.extend(child for child, parent in parents.items() if parent == current and child not in tree)
+    table = _process_table()
     total = 0
-    for member in tree:
-        if names.get(member) != 'rsync':
+    for member in [pid] + _descendants(pid, table):
+        if table.get(member, (None, None, None))[1] != 'rsync':
             continue
         try:
             with open(f'/proc/{member}/io', encoding='utf-8') as io:
@@ -327,7 +455,11 @@ def run_transfer_command(cmd: list, file_count: int,  # pylint: disable=too-many
 
     timed_out = False     # ended for reading nothing for idle_timeout seconds (#711)
 
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+    # Not a `with` block: leaving one closes the output pipe, which waits for
+    # the reader thread, and so for any process still holding the pipe (#732)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)  # pylint: disable=consider-using-with
+    reader = None
+    try:
         # The output is read in a thread, so Stop and the idle timeout are
         # checked even while the command prints nothing (#711)
         lines = queue.Queue()
@@ -337,7 +469,8 @@ def run_transfer_command(cmd: list, file_count: int,  # pylint: disable=too-many
                 lines.put(output_line)
             lines.put(None)
 
-        threading.Thread(target=_read_output, daemon=True).start()
+        reader = threading.Thread(target=_read_output, daemon=True)
+        reader.start()
         last_read = _rsync_bytes_read(proc.pid) if idle_timeout else None
         last_active = time.monotonic()
 
@@ -351,7 +484,6 @@ def run_transfer_command(cmd: list, file_count: int,  # pylint: disable=too-many
 
             if should_stop and should_stop():
                 logging.info("Stopping")
-                proc.terminate()
                 result['stopped'] = True
                 break
 
@@ -365,7 +497,6 @@ def run_transfer_command(cmd: list, file_count: int,  # pylint: disable=too-many
                     last_read = read if read is not None else last_read
                 elif now - last_active >= idle_timeout:
                     logging.error("%s read nothing for %d s; ending it", tool, idle_timeout)
-                    proc.terminate()
                     timed_out = True
                     break
 
@@ -420,11 +551,18 @@ def run_transfer_command(cmd: list, file_count: int,  # pylint: disable=too-many
                         progress_callback(percent)
                     last_percent = percent
 
-        try:
-            returncode = proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            returncode = proc.wait()
+        if result['stopped'] or timed_out:
+            returncode = _end_process_tree(proc)
+        else:
+            try:
+                returncode = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                returncode = proc.wait()
+    finally:
+        if proc.poll() is None:    # an exception left it running
+            _end_process_tree(proc)
+        _release_output(proc, reader)
 
     if result['stopped']:
         return result
@@ -528,8 +666,10 @@ def run_listing_command(cmd: list, should_stop: Optional[Callable[[], bool]] = N
 
     Like ``subprocess.run(cmd, capture_output=True, text=True)``, but checks
     *should_stop* and the time every *poll_interval* seconds, and ends the
-    command (``terminate``, then ``kill`` if it's still running 10 s later)
-    when the job is stopped or *time_limit* has passed (#689).
+    command and the processes it started (:func:`_end_process_tree`) when
+    the job is stopped or *time_limit* has passed (#689, #732). If its
+    output pipes are still held open :data:`PIPE_GRACE` seconds later, its
+    output is given up on.
 
     Args:
         cmd: The listing command, e.g. ``rsync -r ...`` or ``sshpass ... rsync ...``.
@@ -557,10 +697,12 @@ def run_listing_command(cmd: list, should_stop: Optional[Callable[[], bool]] = N
             else:
                 continue
             logging.info("Ending the listing: %s", ended)
-            proc.terminate()
+            _end_process_tree(proc)
             try:
-                stdout, stderr = proc.communicate(timeout=10)
+                stdout, stderr = proc.communicate(timeout=PIPE_GRACE)
             except subprocess.TimeoutExpired:
-                proc.kill()
-                stdout, stderr = proc.communicate()
+                # A process outside the command's tree still holds the pipes
+                logging.warning("%s's output is still held open by another process; not waiting for it",
+                                cmd[0])
+                stdout, stderr = '', ''
             return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr), ended
