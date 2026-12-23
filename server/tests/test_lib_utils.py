@@ -647,6 +647,148 @@ def test_rsync_bytes_read_counts_rsync_processes(tmp_path) -> None:
     assert tu._rsync_bytes_read(2 ** 22 + 12345) is None  # pylint: disable=protected-access
 
 
+# --- Transfers: ending a command and what it started (#732) ------------------
+
+NEEDS_PROC = pytest.mark.skipif(not os.path.isdir('/proc/self'), reason='needs /proc (Linux)')
+
+
+def _processes_running(tag: str) -> list:
+    """Return the IDs of processes whose command line contains *tag*."""
+    found = []
+    for entry in os.listdir('/proc'):
+        try:
+            with open(f'/proc/{entry}/cmdline', 'rb') as cmdline:
+                if tag.encode() in cmdline.read().replace(b'\0', b' '):
+                    found.append(int(entry))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+@pytest.fixture
+def short_graces(monkeypatch):
+    """Shorten the SIGTERM and pipe grace periods so the tests run quickly."""
+    monkeypatch.setattr(tu, 'TERMINATE_GRACE', 0.5)
+    monkeypatch.setattr(tu, 'PIPE_GRACE', 0.5)
+
+
+@pytest.fixture
+def leftovers():
+    """Kill, after the test, processes left running with the tags it registers."""
+    tags = []
+    yield tags
+    for tag in tags:
+        for pid in _processes_running(tag):
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+
+
+@NEEDS_PROC
+def test_descendants_and_start_times() -> None:
+    """A command's descendants come from /proc; a PID with another start time isn't signalled."""
+    with subprocess.Popen(['sh', '-c', 'sleep 71 & wait']) as proc:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not tu._descendants(proc.pid, tu._process_table()):  # pylint: disable=protected-access
+            time.sleep(0.05)
+        table = tu._process_table()  # pylint: disable=protected-access
+        children = tu._descendants(proc.pid, table)  # pylint: disable=protected-access
+        assert [table[pid][1] for pid in children] == ['sleep']
+        child, start_time = children[0], table[children[0]][2]
+        assert not tu._signal_if_same(child, start_time + 1, 15)  # pylint: disable=protected-access
+        assert tu._signal_if_same(child, start_time, 15)  # pylint: disable=protected-access
+        proc.wait(timeout=5)
+    assert tu._descendants(2 ** 22 + 12345, table) == []  # pylint: disable=protected-access
+
+
+# A command whose own process ignores SIGTERM and whose child (which inherits
+# that) holds the output pipe: before #732, only the shell was signalled, and
+# the caller waited for the child to exit
+IGNORES_TERM = 'trap "" TERM; echo listed; sleep 72 & wait'
+
+
+@NEEDS_PROC
+def test_listing_ends_the_processes_a_command_started(short_graces, leftovers) -> None:  # pylint: disable=redefined-outer-name,unused-argument
+    """Stop ends the listing command and its children, even ones ignoring SIGTERM (#732)."""
+    leftovers.append('sleep 72')
+    started = time.monotonic()
+    proc, ended = tu.run_listing_command(['sh', '-c', IGNORES_TERM],
+                                         lambda: time.monotonic() - started > 0.5, poll_interval=0.1)
+    assert ended == 'stopped' and proc.stdout == 'listed\n'
+    assert time.monotonic() - started < 5
+    assert _processes_running('sleep 72') == []
+
+
+@NEEDS_PROC
+def test_transfer_ends_the_processes_a_command_started(tmp_path, short_graces, leftovers) -> None:  # pylint: disable=redefined-outer-name,unused-argument
+    """Stop ends the copy and its children, even ones ignoring SIGTERM (#732)."""
+    leftovers.append('sleep 72')
+    started = time.monotonic()
+    result = tu.run_transfer_command(_tool(tmp_path, 'rsync', '>f+++++++++ a.txt', 0,
+                                           then='trap "" TERM; sleep 72 & wait'), 1,
+                                     should_stop=lambda: time.monotonic() - started > 0.5, poll_interval=0.1)
+    assert result['stopped'] and result['new'] == ['a.txt']
+    assert time.monotonic() - started < 5
+    assert _processes_running('sleep 72') == []
+
+
+# A process that has left the command's tree (its parent exited) but still
+# holds the output pipe: it can't be found to be signalled, so the caller gives
+# up on the pipe instead of waiting for it
+ESCAPES = '(sleep 73 &); trap "" TERM; echo listed; sleep 74 & wait'
+
+
+@NEEDS_PROC
+def test_listing_gives_up_on_a_pipe_held_elsewhere(short_graces, leftovers, caplog) -> None:  # pylint: disable=redefined-outer-name,unused-argument
+    """The listing returns though a process outside its tree holds its pipes (#732)."""
+    leftovers.extend(['sleep 73', 'sleep 74'])
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING):
+        proc, ended = tu.run_listing_command(['sh', '-c', ESCAPES],
+                                             lambda: time.monotonic() - started > 0.5, poll_interval=0.1)
+    assert ended == 'stopped' and proc.stdout == ''
+    assert time.monotonic() - started < 5
+    assert 'still held open by another process' in caplog.text
+
+
+@NEEDS_PROC
+def test_transfer_gives_up_on_a_pipe_held_elsewhere(tmp_path, short_graces, leftovers, caplog) -> None:  # pylint: disable=redefined-outer-name,unused-argument
+    """The copy returns though a process outside its tree holds its output pipe (#732)."""
+    leftovers.extend(['sleep 73', 'sleep 74'])
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING):
+        result = tu.run_transfer_command(_tool(tmp_path, 'rsync', '>f+++++++++ a.txt', 0,
+                                               then='(sleep 73 &); trap "" TERM; sleep 74 & wait'), 1,
+                                         should_stop=lambda: time.monotonic() - started > 0.5,
+                                         poll_interval=0.1)
+    assert result['stopped'] and result['new'] == ['a.txt']
+    assert time.monotonic() - started < 5
+    assert 'still held open by another process' in caplog.text
+
+
+def test_command_ignoring_sigterm_is_killed(short_graces) -> None:  # pylint: disable=redefined-outer-name,unused-argument
+    """A command still running TERMINATE_GRACE after SIGTERM is killed; without /proc only it is."""
+    with subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, '
+                           'signal.SIG_IGN); print("ready", flush=True); time.sleep(30)'],
+                          stdout=subprocess.PIPE, text=True) as proc:
+        assert proc.stdout.readline() == 'ready\n'
+        started = time.monotonic()
+        assert tu._end_process_tree(proc) == -9  # pylint: disable=protected-access
+        assert time.monotonic() - started < 5
+
+
+def test_an_error_while_copying_ends_the_command(tmp_path) -> None:
+    """An exception in the progress callback ends the command instead of waiting for it (#732)."""
+    def fail(percent):
+        raise RuntimeError('callback failed')
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match='callback failed'):
+        tu.run_transfer_command(_tool(tmp_path, 'rsync', '  1,024 100%  0.00kB/s  0:00:00 (xfr#1, to-chk=1/2)', 0,
+                                      then='exec sleep 30'), 2, progress_callback=fail, poll_interval=0.1)
+    assert time.monotonic() - started < 15
+
+
 # --- Transfers: source listing limits (#689) ----------------------------------
 
 def test_rsync_timeouts_defaults_and_settings(caplog) -> None:
