@@ -10,10 +10,9 @@ The input files have a few good sentences every 5 s, a 30 s gap (90 s for
 $WICOR) and one value out of range, and these bad rows: a wrong checksum, no
 checksum, a value that isn't a number, a line without a timestamp, a sentence
 cut short, a wrong unit letter (where the sentence has them) and another
-sentence ($GPZDA, not a bad row; left out for GNSS, HPR, PASHR and PSXN24,
-which read it, #558). The GGA and $WICOR inputs are real sentences: GGA from
-openvdm_sample_data, $WICOR from the example in #408. Bugs the tests found
-are strict xfails at the end.
+sentence ($GPZDA, not a bad row). The GNSS, HPR, PASHR and PSXN24 cases
+test other sentences separately (#558, #633). The GGA and $WICOR inputs are
+real sentences: GGA from openvdm_sample_data, $WICOR from the example in #408.
 """
 
 import argparse
@@ -59,7 +58,7 @@ GOOD = {
     'dbs': _nmea('SDDBS,4921.3,f,1500.00,M,820.2,F'),
     'dpt': _nmea('SDDPT,1500.00,-5.0,12000'),
     'gga': _nmea('GPGGA,000000.987,2635.03241,N,09331.21859,W,2,09,1.1,1.89,M,,,9,0025'),
-    'gnss': _nmea('PGNSS,000000.00,2635.0324,N,09331.2186,W,12.00,120.00,0.50,-0.50,0.02,0.05'),
+    'gnss': _nmea('GPPAT,000000.00,2635.0324,N,09331.2186,W,12.00,120.00,0.50,-0.50,0.02,0.05,0'),
     'hdt': _nmea('HEHDT,358.00,T'),
     'hpr': _nmea('PSAT,HPR,000000.00,120.00,0.50,-0.50,N'),
     'mwd': _nmea('WIMWD,358.0,T,346.0,M,15.0,N,7.7,M'),
@@ -188,6 +187,8 @@ def test_require_checksum_false_still_checks_it(make_parser, tmp_path, name) -> 
 @pytest.mark.parametrize('name, sentence', [
     ('dbs', _nmea('SDDBS,4921.3,f,1500.00,F,820.2,F')),
     ('dpt', _nmea('SDDPT,1500.00,-5.0,12000,1')),
+    ('gnss', _nmea('GPPAT,000000.00,2635.0324,N,09331.2186,W,12.00,120.00,0.50,-0.50,0.02,0.05')),
+    ('gnss', _nmea('GPPAT,000000.00,2635.0324,N,09331.2186,W,12.00,120.00,0.50,-0.50,0.02,0.05,X')),
     ('hdt', _nmea('HEHDT,120.00,M')),
     ('mwd', _nmea('WIMWD,10.0,T,358.0,M,15.0,K,7.7,M')),
     ('mwv', _nmea('WIMWV,30.0,X,15.0,N,A')),
@@ -377,8 +378,8 @@ def test_require_checksum_false_last_field(make_parser, tmp_path, name) -> None:
 
 
 @pytest.mark.parametrize('name, other', [
-    pytest.param('gnss', _nmea('GPZDA,000250.00,01,10,2026,00,00'),
-                 marks=pytest.mark.xfail(strict=True, reason="GNSS's sentence isn't known yet (#633)")),
+    ('gnss', _nmea('GPZDA,000250.00,01,10,2026,00,00')),
+    ('gnss', GOOD['gga']),  # satellite count, HDOP and altitude would parse as angles
     ('hpr', _nmea('GPZDA,000250.00,01,10,2026,00,00')),
     ('pashr', _nmea('GPZDA,000250.00,01,10,2026,00,00')),
     ('psxn24', _nmea('PSXN,23,-0.50,0.50,358.00,0.00')),
