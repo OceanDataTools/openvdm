@@ -411,10 +411,11 @@ def test_pashr_mixed_sentences(make_parser, tmp_path, required) -> None:
 
 
 @pytest.mark.parametrize('required', [True, False])
-def test_pashr_corrupt_time(make_parser, tmp_path, required) -> None:
+@pytest.mark.parametrize('corrupt_time', ['X00000.000', 'XXXXXXXXXX'])
+def test_pashr_corrupt_time(make_parser, tmp_path, required, corrupt_time) -> None:
     """A damaged time with the original checksum isn't an Ashtech reply (#740)."""
     good = _nmea('PASHR,000000.000,359.9,T,-0.50,0.50,0.00,0.011,0.011,0.032,2,1')
-    bad = good.replace('000000.000', 'X00000.000')
+    bad = good.replace('000000.000', corrupt_time)
     parser = make_parser('pashr', require_checksum=required)
     data = parse_output(parser, _write(tmp_path, good, bad, good))
     assert stat_value(data, 'Row Validity') == [2, 1]
