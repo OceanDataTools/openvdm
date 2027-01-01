@@ -381,12 +381,33 @@ def test_require_checksum_false_last_field(make_parser, tmp_path, name) -> None:
                  marks=pytest.mark.xfail(strict=True, reason="GNSS's sentence isn't known yet (#633)")),
     ('hpr', _nmea('GPZDA,000250.00,01,10,2026,00,00')),
     ('pashr', _nmea('GPZDA,000250.00,01,10,2026,00,00')),
+    ('pashr', _nmea('PASHR,ATT,339455.0000,251.2064,0.0789,-0.4657,0.0013,0.0146,0')),
+    ('pashr', _nmea('PASHR,POS,1,2')),
     ('psxn24', _nmea('PSXN,23,-0.50,0.50,358.00,0.00')),
 ])
 def test_other_sentences_are_skipped(make_parser, tmp_path, name, other) -> None:
     """Another sentence in the file is neither read nor a bad row (#558)."""
     good = GOOD[name]
     assert stat_value(parse_output(make_parser(name), _write(tmp_path, good, other, good)), 'Row Validity') == [2, 0]
+
+
+@pytest.mark.parametrize('required', [True, False])
+def test_pashr_mixed_sentences(make_parser, tmp_path, required) -> None:
+    """Ignore typed replies even with a T, but count corrupt attitude rows (#740)."""
+    good = GOOD['pashr']
+    body = good[1:].split('*')[0]
+    lines = [
+        good,
+        _nmea('PASHR,XYZ,120.00,T,9.00,0.50,0.00,2,1'),
+        _nmea('PASHR,000010,120.00'),
+        _nmea(body.replace(',T,', ',M,')),
+        _bad_sentences('pashr')['bad checksum'],
+        _nmea(body.replace('000000.000', '000025')),
+        good.split('*')[0],
+    ]
+    data = parse_output(make_parser('pashr', require_checksum=required), _write(tmp_path, *lines))
+    assert stat_value(data, 'Row Validity') == ([2, 4] if required else [3, 3])
+    assert stat_value(data, 'Roll Bounds') == [-0.5, -0.5]
 
 
 def test_hpr_heading_types(make_parser, tmp_path) -> None:

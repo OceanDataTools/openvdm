@@ -60,8 +60,12 @@ class PashrParser(OpenVDMCSVParser):
         try:
             for lineno, timestamp_str, remainder, fields in self.read_lines_with_timestamps(filepath, errors=errors, nmea_filter='PASHR'):
                 field_data = dict(zip(FIELDS, fields))
+                # Ashtech replies such as $PASHR,ATT have a type in place of the time.
+                if field_data.get('sensor_time', '')[:1].isalpha():
+                    continue
                 try:
-                    self.check_nmea_sentence(remainder, fields, None, self.require_checksum)
+                    self.check_nmea_sentence(remainder, fields, None, self.require_checksum,
+                                             field_values={3: 'T'})
                     heading = float(field_data['heading'])
                     pitch = float(field_data['pitch'])
                     roll = float(field_data['roll'])
