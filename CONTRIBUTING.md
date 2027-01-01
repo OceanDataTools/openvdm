@@ -15,6 +15,7 @@ Many thanks for considering contributing to OpenVDM.
   * [Reporting Bugs](#reporting-bugs)
   * [Suggesting Enhancements](#suggesting-enhancements)
   * [Your First Code Contribution](#your-first-code-contribution)
+  * [AI-Assisted Contributions](#ai-assisted-contributions)
   * [Git Commits and Pull Requests](#git-commits-and-pull-requests)
 
 [Styleguides](#styleguides)
@@ -119,7 +120,12 @@ Unsure where to begin contributing to OpenVDM? You can start by looking through 
 
 Both issue lists are sorted by total number of comments. While not perfect, number of comments is a reasonable proxy for impact a given change will have.
 
-Once you have selected an issue to work on, say 'issue 57', create a fork of the repository into your own GitHub account. Check out the ``dev`` branch and create from it a new branch with the name of the issue you've selected:
+Once you have selected an issue to work on, say 'issue 57', comment on it to say you'd like to take it on, and wait
+until you're assigned before you start. That's the time to agree on the approach, and it keeps two people from working
+on the same issue. If there's no issue for what you want to fix or add, open one first. Pull requests that don't link
+an issue assigned to their author may be closed without review.
+
+Once you're assigned, create a fork of the repository into your own GitHub account. Check out the ``dev`` branch and create from it a new branch with the name of the issue you've selected:
 
 ```
 git branch issue_57
@@ -127,6 +133,20 @@ git checkout issue_57
 ```
 
 When your contribution is ready, submit a pull request, requesting that it be merged back into the OpenVDM ``dev`` branch. The ``dev`` branch will be merged into the ``master`` branch when new numbered versions are released.
+
+### AI-Assisted Contributions
+
+You're welcome to use AI tools to help write code, tests or documentation. A person still has to submit the pull
+request and stand behind it:
+
+* **Say how you use OpenVDM, or how you came across the problem.** Contributions should come from people who use,
+  run or develop OpenVDM.
+* **Understand and test the change yourself.** Run it and the checks below, and say what you tested.
+* **Answer review questions yourself,** not by passing them to an AI tool.
+* **Say that you used AI tools,** and for what, in the pull request. This doesn't count against a contribution.
+
+Pull requests that appear fully automated, with no link to a person who uses OpenVDM, may be closed without review.
+The [pull request template](.github/pull_request_template.md) asks for these details.
 
 ### Git Commits and Pull Requests
 
