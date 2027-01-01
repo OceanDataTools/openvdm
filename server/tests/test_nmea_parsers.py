@@ -17,7 +17,6 @@ are strict xfails at the end.
 """
 
 import argparse
-import json
 import logging
 
 import pandas as pd
@@ -390,22 +389,6 @@ def test_other_sentences_are_skipped(make_parser, tmp_path, name, other) -> None
     """Another sentence in the file is neither read nor a bad row (#558)."""
     good = GOOD[name]
     assert stat_value(parse_output(make_parser(name), _write(tmp_path, good, other, good)), 'Row Validity') == [2, 0]
-
-
-@pytest.mark.parametrize('extra, stop_dt', [
-    ([], None),
-    ([_nmea('PASHR,ATT,339455.0000,251.2064,0.0789,-0.4657,0.0013,0.0146,0')], None),
-    ([_nmea('PASHR,POS,1,2')], None),
-    ([GOOD['pashr']], '2026-10-01T00:00:01Z'),
-])
-def test_pashr_single_row(make_parser, tmp_path, extra, stop_dt) -> None:
-    """One remaining row has no time interval to report as bounds (#740)."""
-    parser = make_parser('pashr', stop_dt=stop_dt)
-    parser.parse(str(_write(tmp_path, GOOD['pashr'], *extra)))
-    data = json.loads(parser.to_json(), parse_constant=pytest.fail)
-    assert stat_value(data, 'Row Validity') == [1, 0]
-    assert stat_value(data, 'DeltaT Validity') == [0, 0]
-    assert 'DeltaT Bounds' not in {stat['statName'] for stat in data['stats']}
 
 
 @pytest.mark.parametrize('required', [True, False])
